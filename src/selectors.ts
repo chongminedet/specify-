@@ -327,6 +327,150 @@ export const selectors = {
     ticketUpdatedAt: { slot: "sis.ticketUpdatedAt", value: "data.data[].updated_at", status: "UNVERIFIED", provenance: "fixture list is empty (fixtures/sis/api-service-fee-requests.json); verify on first non-empty capture" } satisfies SelectorEntry,
   },
 
+  /**
+   * Read-only quiz and forum pages (M9). Values copied from
+   * fixtures/lms/quiz.html and fixtures/lms/forum-a.html (captured 2026-12-03
+   * by scripts/m2-capture-fixtures.ts, GET only). Quiz questions are NOT
+   * here: they are only reachable through attempt pages, which this tool
+   * does not open (see src/tools/get-quiz-status.ts).
+   */
+  activity: {
+    quizTitle: {
+      slot: "activity.quizTitle",
+      value: "h1",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/quiz.html (2026-12-03): h1 = quiz name (Pre-Semester Test)",
+    } satisfies SelectorEntry,
+    quizInfo: {
+      slot: "activity.quizInfo",
+      value: ".quizinfo",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/quiz.html (2026-12-03): box py-3 quizinfo holds 'Attempts allowed: 1' and rules",
+    } satisfies SelectorEntry,
+    quizSummaryTable: {
+      slot: "activity.quizSummaryTable",
+      value: ".quizreviewsummary",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/quiz.html (2026-12-03): attempt summary table (Attempt n summary, Status, Started)",
+    } satisfies SelectorEntry,
+    quizStartLink: {
+      slot: "activity.quizStartLink",
+      value: ".quizstartbuttondiv form, .quizstartbuttondiv button, .quizstartbuttondiv input[type='submit']",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/quiz.html (2026-12-03): button label 'Continue your attempt' / 'Attempt quiz now'; read for its label only, never submitted",
+    } satisfies SelectorEntry,
+    forumPost: {
+      slot: "activity.forumPost",
+      value: "[data-content='forum-post']",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/forum-a.html (2026-12-03): one element per post, carries data-post-id",
+    } satisfies SelectorEntry,
+    forumPostSubject: {
+      slot: "activity.forumPostSubject",
+      value: "[data-region-content='forum-post-core-subject']",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/forum-a.html (2026-12-03): h3 with post subject",
+    } satisfies SelectorEntry,
+    forumPostTime: {
+      slot: "activity.forumPostTime",
+      value: "time",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/forum-a.html (2026-12-03): time element with created date text",
+    } satisfies SelectorEntry,
+    forumPostBody: {
+      slot: "activity.forumPostBody",
+      value: ".post-content-container",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/forum-a.html (2026-12-03): div#post-content-<id> holds the message",
+    } satisfies SelectorEntry,
+    forumPostAuthorImg: {
+      slot: "activity.forumPostAuthorImg",
+      value: "[data-region-content='forum-post-core'] img[alt^='Picture of ']",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/forum-a.html (2026-12-03): author name only appears in the avatar alt text 'Picture of <name>'",
+    } satisfies SelectorEntry,
+    // Open attempt page (fixtures/lms/quiz-attempt.html, captured 2026-12-04
+    // after the user's own "Continue your attempt"; read-only GET of
+    // attempt.php afterwards). Nothing here submits or saves an answer.
+    attemptId: {
+      slot: "activity.attemptId",
+      value: "input[name='attempt']",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/quiz-attempt.html (2026-12-04): hidden input name=attempt carries the attempt id",
+    } satisfies SelectorEntry,
+    attemptQuestion: {
+      slot: "activity.attemptQuestion",
+      value: ".que",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/quiz-attempt.html (2026-12-04): one .que block per question on the page",
+    } satisfies SelectorEntry,
+    attemptQuestionNo: {
+      slot: "activity.attemptQuestionNo",
+      value: ".info .qno",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/quiz-attempt.html (2026-12-04): question number span",
+    } satisfies SelectorEntry,
+    attemptQuestionState: {
+      slot: "activity.attemptQuestionState",
+      value: ".info .state",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/quiz-attempt.html (2026-12-04): e.g. 'Not yet answered'",
+    } satisfies SelectorEntry,
+    attemptQuestionText: {
+      slot: "activity.attemptQuestionText",
+      value: ".qtext",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/quiz-attempt.html (2026-12-04): question text block",
+    } satisfies SelectorEntry,
+    attemptOption: {
+      slot: "activity.attemptOption",
+      value: "[data-region='answer-label']",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/quiz-attempt.html (2026-12-04): one label per answer option",
+    } satisfies SelectorEntry,
+    attemptOptionInput: {
+      slot: "activity.attemptOptionInput",
+      value: "input[type='radio'], input[type='checkbox']",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/quiz-attempt.html (2026-12-04): option input; checked = selected on the site",
+    } satisfies SelectorEntry,
+    lessonPdfFrame: {
+      slot: "activity.lessonPdfFrame",
+      value: "div[role='main'] .generalbox .no-overflow iframe[src]",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/lms/pdf-lesson-page.html (2026-12-07): '(PDF)' lesson pages embed the document as an iframe from lms-assets.miva.university inside the verified page body",
+    } satisfies SelectorEntry,
+    lessonVideoFrame: {
+      slot: "activity.lessonVideoFrame",
+      value: "div[role='main'] .generalbox .no-overflow iframe[src]",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/lms/week1-intro-video-page.html (captured 2026-11-24): video lesson pages embed a player.vimeo.com/video/<id>?h=<hash> iframe inside div[role=main] .generalbox .no-overflow (line 3237-3239); same container as lessonPdfFrame — the src host/path tells the two apart",
+    } satisfies SelectorEntry,
+    urlResourceFrame: {
+      slot: "activity.urlResourceFrame",
+      value: ".resourcecontent iframe#resourceobject[src]",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/lms/url-pdf-page.html (2026-12-07): '(PDF)' URL activities (/mod/url/view.php) embed the document as iframe#resourceobject from lms-assets.miva.university",
+    } satisfies SelectorEntry,
+    attemptNavButton: {
+      slot: "activity.attemptNavButton",
+      value: ".qn_buttons .qnbutton",
+      status: "VERIFIED",
+      provenance:
+        'fixtures/lms/quiz-attempt.html (2026-12-04): quiz navigation block lists every question as <a class="qnbutton ..." title="Question N - <state>" data-quiz-page="P"> — the only server-side source of the full question list and each question state',
+    } satisfies SelectorEntry,
+    attemptTimerText: {
+      slot: "activity.attemptTimerText",
+      value: "#quiz-time-left",
+      status: "VERIFIED",
+      provenance:
+        'fixtures/lms/quiz-attempt.html (2026-12-04): <span id="quiz-time-left"> inside #quiz-timer carries the remaining time on a timed quiz (empty in this capture, so a read without a value must report no timer)',
+    } satisfies SelectorEntry,
+  },
+
   /** Document-level elements defined by the HTML standard, not page design. */
   doc: {
     title: {
@@ -344,6 +488,7 @@ const ALL: SelectorEntry[] = [
   ...Object.values(selectors.dashboard),
   ...Object.values(selectors.auth),
   ...Object.values(selectors.lms),
+  ...Object.values(selectors.activity),
   ...Object.values(selectors.sis),
   selectors.doc.title,
 ];

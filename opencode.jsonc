@@ -33,7 +33,17 @@
   // LMS write tool runs without a per-call OpenCode prompt (owner decision
   // 2026-11-30). The single batch confirmation in the agent instructions is
   // now the only gate. Action name = <server>_<tool>; "*" matches every call.
+  //
+  // The chat box runs every school view itself (owner decision 2026-12-05):
+  // the assistant must never drive a browser — browse_* is the global
+  // browser-control server that was opening the student's Chrome on the LMS
+  // page. Shell waits for an explicit one-time approval card (e.g. running
+  // npm run login), and no subagent can be launched to bypass these rules.
   "permissions": [
-    { "action": "school_markActivityComplete", "resource": "*", "effect": "allow" }
+    { "action": "school_markActivityComplete", "resource": "*", "effect": "allow" },
+    { "action": "browse_*", "resource": "*", "effect": "deny" },
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "subagent", "resource": "*", "effect": "deny" },
+    { "action": "webfetch", "resource": "https://*.miva.university/*", "effect": "deny" }
   ]
 }

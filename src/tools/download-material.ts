@@ -103,7 +103,7 @@ function schoolUrl(rawUrl: string): URL {
  * becomes empty, so ".." cannot escape the folder), length capped with the
  * extension preserved. Returns "" when nothing usable is left.
  */
-function sanitizeFilename(raw: string): string {
+export function sanitizeFilename(raw: string): string {
   let name = raw.replace(WINDOWS_INVALID, "_").trim().replace(/[. ]+$/, "");
   if (!name) return "";
   if (name.length > 180) {
@@ -142,7 +142,7 @@ function fromUrlPath(url: URL): string {
   return "material";
 }
 
-function withExtension(name: string, contentType: string | null): string {
+export function withExtension(name: string, contentType: string | null): string {
   if (extname(name)) return name;
   const ct = (contentType ?? "").toLowerCase().split(";")[0].trim();
   const ext = EXT_BY_CONTENT_TYPE[ct];
@@ -150,7 +150,7 @@ function withExtension(name: string, contentType: string | null): string {
 }
 
 /** Never overwrite silently: "name (1).ext", "name (2).ext", ... */
-function uniquePath(dir: string, filename: string): string {
+export function uniquePath(dir: string, filename: string): string {
   const first = join(dir, filename);
   if (!existsSync(first)) return first;
   const ext = extname(filename);

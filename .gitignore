@@ -47,3 +47,7 @@ chat/.session-id.old-*
 # One-off dev timing probe and collected course-link dump (student data).
 __timing.mts
 course-links.md
+
+# Downloaded course media (PDFs, videos) — large files and copyrighted
+# course material; never push to GitHub.
+MIVA_Downloads/

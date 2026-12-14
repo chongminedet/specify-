@@ -19,6 +19,41 @@
 
       <main id="messages" class="messages" aria-live="polite" aria-relevant="additions text"></main>
 
+      <!-- In-app quiz mode: replaces the conversation while an attempt is open.
+           The chat is the assessment client — nothing here opens MIVA. -->
+      <section id="quiz" class="quiz" hidden aria-label="Quiz attempt">
+        <div class="quiz-top">
+          <button id="quizBack" class="quiz-btn ghost" type="button">Back to chat</button>
+          <div class="quiz-info">
+            <span id="quizTitle" class="quiz-name"></span>
+            <span id="quizPosition" class="quiz-pos"></span>
+            <span id="quizTimer" class="quiz-time" hidden></span>
+          </div>
+        </div>
+        <div id="quizBody" class="quiz-body"></div>
+        <div class="quiz-foot">
+          <button id="quizPrev" class="quiz-btn" type="button">Previous</button>
+          <button id="quizNext" class="quiz-btn" type="button">Next</button>
+          <button id="quizFinish" class="quiz-btn primary" type="button">Finish attempt</button>
+        </div>
+      </section>
+
+      <!-- Continue Attempt card: always sits directly above the input. -->
+      <div id="attemptCard" class="attempt-card" hidden>
+        <div class="attempt-copy">
+          <h2 class="attempt-title">Continue Attempt</h2>
+          <p id="attemptSubtitle" class="attempt-sub">Resume your in-progress quiz</p>
+          <p class="attempt-meta">
+            <span id="attemptName"></span>
+            <span id="attemptCount"></span>
+            <span id="attemptTime" class="attempt-time" hidden></span>
+          </p>
+        </div>
+        <div class="attempt-actions">
+          <button id="attemptPrimary" class="attempt-btn" type="button">Continue</button>
+        </div>
+      </div>
+
       <footer class="composer">
         <form id="sendForm">
           <label class="sr-only" for="input">Your question</label>

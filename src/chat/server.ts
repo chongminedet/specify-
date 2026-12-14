@@ -45,6 +45,68 @@ import { extname, join } from "node:path";
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import { PROJECT_ROOT } from "../lib/config.js";
+import { acquireSchoolAccountLock } from "../lib/lock.js";
+import { BRAIN_DESCRIPTION, isBrainConfigured, runBrainTurn, type BrainMessage } from "../brain/agent.js";
+import { listDrafts, saveDraft } from "../lib/drafts.js";
+import { DEFAULT_POST_LIMIT, formatForumThread, getForumThread } from "../tools/get-forum-thread.js";
+import { formatQuizStatus, getQuizStatus } from "../tools/get-quiz-status.js";
+import {
+  CONTINUE_LABEL,
+  continueQuizAttempt,
+  formatAttemptPage,
+  openQuizAttempt,
+  parseTimeLeftSeconds,
+  readAttemptPage,
+  type AttemptPage,
+} from "../tools/get-quiz-attempt.js";
+import { randomUUID } from "node:crypto";
+import { downloadMaterial, formatDownload } from "../tools/download-material.js";
+import { downloadVideoByCmid } from "../tools/download-video.js";
+import {
+  formatPlan,
+  formatRun,
+  planBulkDownload,
+  resolveDocumentUrl,
+  runBulkPdfs,
+  saveVideoLinks,
+  type BulkPlan,
+} from "../tools/bulk-download.js";
+
+/** Attempt id per quiz cmid for the current bridge run (in memory only). */
+const openAttempts = new Map<number, string>();
+
+/** Bulk download plans waiting for the user's Confirm (in memory, 10 min). */
+const PLAN_TTL_MS = 10 * 60 * 1000;
+const bulkPlans = new Map<string, { at: number; plan: BulkPlan }>();
+
+// Video downloads (owner feature 2026-12-07): one job at a time, streamed to
+// the box as `download` SSE events. The job runs OUTSIDE any lock held by the
+// route — downloadVideoByCmid acquires and releases the school-account lock
+// itself, only around the LMS read (it is non-re-entrant, so the route must
+// never hold it during the long ffmpeg phase).
+type VideoJobStatus = "running" | "done" | "failed";
+interface VideoJob {
+  jobId: string;
+  cmid: number;
+  quality: number | null;
+  status: VideoJobStatus;
+  phase: string;
+  percent: number;
+  detail: string;
+  startedAt: number;
+  finishedAt?: number;
+  result?: {
+    path: string;
+    filename: string;
+    bytes: number;
+    quality: string;
+    title: string;
+    sourceUrl: string;
+  };
+  error?: string;
+}
+const videoJobs = new Map<string, VideoJob>();
+let activeVideoJob: VideoJob | null = null;
 
 const PORT = Number.parseInt(process.env.CHAT_PORT ?? "4317", 10);
 // LAN exposure (owner decision 2026-12-01): bind to all interfaces so people on
@@ -57,6 +119,14 @@ const CHAT_DIR = join(PROJECT_ROOT, "chat");
 const SESSION_FILE = join(CHAT_DIR, ".session-id");
 const AGENT = "school-help";
 
+// Brain selection (hosted-app mode): "llm" runs the server-side tool-calling
+// loop in src/brain/agent.ts with the operator's BRAIN_* key — users need no
+// OpenCode. "opencode" keeps the original local-service path. Default:
+// llm when a provider key is configured, otherwise the OpenCode fallback.
+const BRAIN_MODE: "llm" | "opencode" =
+  (process.env.SCHOOL_BRAIN as "llm" | "opencode" | undefined) ?? (isBrainConfigured() ? "llm" : "opencode");
+const brainHistory: BrainMessage[] = [];
+
 type ServerEvent =
   | { type: "assistant-delta"; text: string }
   | { type: "assistant-done" }
@@ -64,7 +134,8 @@ type ServerEvent =
   | { type: "permission"; requestID: string; action: string; resources: string[]; message: string }
   | { type: "permission-resolved"; requestID: string; reply: string }
   | { type: "notice"; text: string }
-  | { type: "status"; text: string };
+  | { type: "status"; text: string }
+  | { type: "download"; job: VideoJob };
 
 const clients = new Set<ServerResponse>();
 
@@ -379,13 +450,33 @@ const server = createServer(async (req, res) => {
       res.write("data: {\"type\":\"status\",\"text\":\"connected\"}\n\n");
       clients.add(res);
       req.on("close", () => clients.delete(res));
-      void pumpEvents();
+      if (BRAIN_MODE === "opencode") void pumpEvents();
       return;
     }
     if (req.method === "POST" && url.pathname === "/message") {
       const body = await readBody(req);
       const text = String(body.text ?? "").trim();
       if (!text) return json(res, 400, { ok: false, error: "empty message" });
+      if (BRAIN_MODE === "llm") {
+        // Hosted brain: server-side tool loop, same SSE event shapes the
+        // browser already renders. Text unchanged (literal-yes protocol).
+        void runBrainTurn(brainHistory, text, {
+          onTool: (name) =>
+            emit({ type: "tool-status", text: `${name} is running; its result appears in the answer` }),
+        })
+          .then((answer) => {
+            if (answer) emit({ type: "assistant-delta", text: answer });
+            emit({ type: "assistant-done" });
+          })
+          .catch((err: unknown) => {
+            emit({
+              type: "notice",
+              text: `The assistant could not run that message: ${err instanceof Error ? err.message : String(err)}`,
+            });
+            emit({ type: "assistant-done" });
+          });
+        return json(res, 202, { ok: true });
+      }
       const { client: c, sessionID: sid } = await ensureSession();
       // The prompt text is passed through UNCHANGED and never altered: the
       // literal-yes protocol depends on the user's own words (the box must
@@ -404,6 +495,11 @@ const server = createServer(async (req, res) => {
       if (decision !== "once" && decision !== "reject") {
         return json(res, 400, { ok: false, error: "decision must be once or reject" });
       }
+      if (BRAIN_MODE === "llm") {
+        // No OpenCode permission layer in hosted-brain mode: write gates are
+        // the in-chat literal-yes protocol enforced in src/brain/agent.ts.
+        return json(res, 200, { ok: false, error: "no pending permission in hosted-brain mode; type yes in chat to confirm" });
+      }
       const { client: c, sessionID: sid } = await ensureSession();
       await (c as any).permission.reply({ sessionID: sid, requestID, decision });
       return json(res, 200, { ok: true, decision });
@@ -411,6 +507,241 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/status") {
       const text = await runStatusText();
       return json(res, 200, { ok: true, text });
+    }
+    // Attempt questions (M9): the first read follows the site's own
+    // start/continue button through the saved session (no browser); pages
+    // after that are plain GET reads. Nothing is answered or submitted from
+    // here — chat answers live only in the browser's local attempt state.
+    // `start=1` posts whatever start/continue button the quiz page offers
+    // (used by the chat's "Start new attempt" card); Moodle decides.
+    if (req.method === "GET" && url.pathname === "/quiz-attempt") {
+      const cmid = Number(url.searchParams.get("cmid"));
+      const pageParam = url.searchParams.get("page");
+      const start = url.searchParams.get("start") === "1";
+      if (!Number.isSafeInteger(cmid) || cmid < 1) {
+        return json(res, 400, { ok: false, error: "cmid must be a positive whole number" });
+      }
+      const release = await acquireSchoolAccountLock("chat-quiz-attempt");
+      try {
+        let attemptId = openAttempts.get(cmid);
+        let page: AttemptPage | undefined;
+        if (pageParam === null || !attemptId) {
+          page = start ? await openQuizAttempt(cmid, true) : await continueQuizAttempt(cmid);
+          attemptId = page.attemptId;
+          openAttempts.set(cmid, attemptId);
+        }
+        if (pageParam !== null) {
+          const wanted = Number(pageParam);
+          if (!Number.isSafeInteger(wanted) || wanted < 1) {
+            return json(res, 400, { ok: false, error: "page must be 1 or more" });
+          }
+          page = await readAttemptPage(cmid, attemptId, wanted - 1);
+        }
+        if (!page) throw new Error("No attempt page to show.");
+        return json(res, 200, {
+          ok: true,
+          text: formatAttemptPage(page),
+          pageNo: page.pageNo,
+          pageCount: page.pageCount,
+          // Structured payload for the chat's Continue Attempt box.
+          attempt: {
+            attemptId: page.attemptId,
+            title: page.title,
+            pageNo: page.pageNo,
+            pageCount: page.pageCount,
+            questions: page.questions,
+            nav: page.nav,
+            // Whole seconds only when the site printed a readable countdown;
+            // null (not 0) means "no timer shown".
+            timeLeftSeconds: parseTimeLeftSeconds(page.timeLeftText),
+          },
+        });
+      } catch (err) {
+        openAttempts.delete(cmid);
+        const message = err instanceof Error ? err.message : String(err);
+        return json(res, 200, { ok: false, text: `Could not show the questions: ${message}` });
+      } finally {
+        release();
+      }
+    }
+    // Downloads (M10): only on an explicit /download command from the user.
+    // Single file: one URL. Bulk: plan first (nothing downloaded), then run
+    // only after the user presses Confirm on that plan.
+    if (req.method === "POST" && url.pathname.startsWith("/download")) {
+      const body = await readBody(req);
+      const release = await acquireSchoolAccountLock("chat-download");
+      try {
+        if (url.pathname === "/download") {
+          const target = String(body.url ?? "").trim();
+          // A "(PDF)" lesson page link resolves to the document it embeds.
+          const fileUrl = /\/mod\/(page|url)\/view\.php/.test(target) ? await resolveDocumentUrl(target) : target;
+          return json(res, 200, { ok: true, text: formatDownload(await downloadMaterial(fileUrl)) });
+        }
+        if (url.pathname === "/download-plan") {
+          const kind = String(body.kind ?? "");
+          if (kind !== "pdf" && kind !== "video") return json(res, 400, { ok: false, error: "kind must be pdf or video" });
+          const plan = await planBulkDownload(String(body.course ?? ""), kind);
+          const planId = randomUUID();
+          bulkPlans.set(planId, { at: Date.now(), plan });
+          return json(res, 200, { ok: true, text: formatPlan(plan), planId, count: plan.items.length, kind });
+        }
+        if (url.pathname === "/download-run") {
+          const planId = String(body.planId ?? "");
+          const entry = bulkPlans.get(planId);
+          bulkPlans.delete(planId); // a plan can be confirmed once
+          if (!entry || Date.now() - entry.at > PLAN_TTL_MS) {
+            return json(res, 200, { ok: false, text: "That download list expired. Ask again to get a fresh list." });
+          }
+          if (entry.plan.kind === "video") {
+            const path = saveVideoLinks(entry.plan);
+            return json(res, 200, { ok: true, text: `Saved the video link list: ${path}` });
+          }
+          return json(res, 200, { ok: true, text: formatRun(await runBulkPdfs(entry.plan)) });
+        }
+        return json(res, 404, { ok: false, error: "not found" });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return json(res, 200, { ok: false, text: `Download failed: ${message}` });
+      } finally {
+        release();
+      }
+    }
+    // Video download (owner feature 2026-12-07): resolves the activity's real
+    // media address (Vimeo config -> HLS -> ffmpeg mux, or a direct school
+    // file) and saves it under MIVA_Downloads. The job runs asynchronously
+    // and streams progress as `download` SSE events; /video-status reports
+    // the current state (also used by the box to restore a running job's
+    // progress line after a refresh). GET-only school reads happen inside
+    // downloadVideoByCmid under the school-account lock; this route holds
+    // NO lock while the download runs.
+    if (req.method === "POST" && url.pathname === "/video") {
+      const body = await readBody(req);
+      const cmid = Number(body.cmid);
+      const qualityRaw = body.quality;
+      const quality =
+        qualityRaw === undefined || qualityRaw === null || qualityRaw === ""
+          ? null
+          : Number(qualityRaw);
+      if (!Number.isSafeInteger(cmid) || cmid < 1) {
+        return json(res, 400, { ok: false, error: "cmid must be a positive whole number" });
+      }
+      if (quality !== null && (!Number.isSafeInteger(quality) || quality < 1)) {
+        return json(res, 400, { ok: false, error: "quality must be a positive whole number of pixels (e.g. 720)" });
+      }
+      if (activeVideoJob && activeVideoJob.status === "running") {
+        return json(res, 200, {
+          ok: false,
+          error: `A video download is already running (activity ${activeVideoJob.cmid}, ${activeVideoJob.percent}%). Wait for it to finish.`,
+        });
+      }
+      const job: VideoJob = {
+        jobId: randomUUID(),
+        cmid,
+        quality,
+        status: "running",
+        phase: "resolve",
+        percent: 0,
+        detail: "queued",
+        startedAt: Date.now(),
+      };
+      videoJobs.set(job.jobId, job);
+      activeVideoJob = job;
+      emit({ type: "download", job: { ...job } });
+      void (async () => {
+        try {
+          const result = await downloadVideoByCmid(String(cmid), {
+            quality: quality ?? undefined,
+            onProgress: (p) => {
+              job.phase = p.phase;
+              job.percent = p.percent;
+              job.detail = p.detail ?? "";
+              emit({ type: "download", job: { ...job } });
+            },
+          });
+          job.status = "done";
+          job.phase = "save";
+          job.percent = 100;
+          job.detail = "saved";
+          job.finishedAt = Date.now();
+          job.result = {
+            path: result.path,
+            filename: result.filename,
+            bytes: result.bytes,
+            quality: result.quality,
+            title: result.title,
+            sourceUrl: result.sourceUrl,
+          };
+        } catch (err) {
+          job.status = "failed";
+          job.finishedAt = Date.now();
+          job.error = err instanceof Error ? err.message : String(err);
+        } finally {
+          emit({ type: "download", job: { ...job } });
+          if (activeVideoJob === job) activeVideoJob = null;
+        }
+      })();
+      return json(res, 200, {
+        ok: true,
+        jobId: job.jobId,
+        text: `Downloading the video for activity ${cmid}... progress appears below.`,
+      });
+    }
+    if (req.method === "GET" && url.pathname === "/video-status") {
+      const jobs = [...videoJobs.values()].slice(-5).reverse().map((j) => ({ ...j }));
+      return json(res, 200, { ok: true, jobs });
+    }
+    // Local drafts (M9): typed by the student, stored in .data/drafts.json,
+    // never sent to MIVA and never passed to the assistant.
+    if (req.method === "GET" && url.pathname === "/drafts") {
+      return json(res, 200, { ok: true, drafts: listDrafts() });
+    }
+    if (req.method === "POST" && url.pathname === "/draft") {
+      const body = await readBody(req);
+      const kind = String(body.kind ?? "");
+      if (kind !== "quiz" && kind !== "forum") return json(res, 400, { ok: false, error: "kind must be quiz or forum" });
+      const cmid = Number(body.cmid);
+      const text = String(body.text ?? "");
+      try {
+        const draft = saveDraft(kind, cmid, text);
+        return json(res, 200, { ok: true, draft: draft ?? null });
+      } catch (err) {
+        return json(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    // Read-only school views (M9). The UI sends /quiz <cmid> and /forum <cmid>
+    // here directly, so they never reach the model. Both tools only GET pages.
+    if (req.method === "GET" && url.pathname === "/school") {
+      const kind = url.searchParams.get("kind");
+      const cmid = Number(url.searchParams.get("cmid"));
+      if (!Number.isSafeInteger(cmid) || cmid < 1) {
+        return json(res, 400, { ok: false, error: "cmid must be a positive whole number" });
+      }
+      const release = await acquireSchoolAccountLock(`chat-${kind}`);
+      try {
+        if (kind === "quiz") {
+          const report = await getQuizStatus(cmid);
+          return json(res, 200, {
+            ok: true,
+            text: formatQuizStatus(report),
+            canContinue: report.actionLabel === CONTINUE_LABEL,
+            // For the chat's Continue Attempt card: the site's own button label
+            // (undefined when the quiz offers no start/continue action) and the
+            // quiz title.
+            actionLabel: report.actionLabel ?? null,
+            title: report.title,
+          });
+        }
+        if (kind === "forum") {
+          const limit = Number(url.searchParams.get("limit") ?? DEFAULT_POST_LIMIT);
+          return json(res, 200, { ok: true, text: formatForumThread(await getForumThread(cmid, limit)) });
+        }
+        return json(res, 400, { ok: false, error: "kind must be quiz or forum" });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return json(res, 200, { ok: false, text: `Could not load that: ${message}` });
+      } finally {
+        release();
+      }
     }
     json(res, 404, { ok: false, error: "not found" });
   } catch (err) {
@@ -441,7 +772,7 @@ server.on("error", (err: NodeJS.ErrnoException) => {
     fetch(url, { signal: AbortSignal.timeout(4000) })
       .then((res) => res.text())
       .then((html) => {
-        if (html.includes("<title>Miva School Help</title>")) {
+        if (html.includes("<title>MIVA Help</title>")) {
           console.log("The chat box is already running. Opening it...");
           if (process.argv.includes("--open")) openBrowser(url);
           else console.log(url);
@@ -465,6 +796,10 @@ server.listen(PORT, BIND, () => {
   const url = `http://${LOCAL_URL_HOST}:${PORT}`;
   console.log(`School help chat box: ${url} (also reachable at http://<LAN-IP>:${PORT})`);
   console.log("LAN-exposed: bound to all interfaces, no authentication — trusted networks only.");
-  console.log("The assistant runs in OpenCode with the school-help agent; nothing here talks to the school site directly.");
+  console.log(
+    BRAIN_MODE === "llm"
+      ? `Brain: hosted LLM (${BRAIN_DESCRIPTION}); users need no OpenCode or model account.`
+      : "The assistant runs in OpenCode with the school-help agent; nothing here talks to the school site directly.",
+  );
   if (process.argv.includes("--open")) openBrowser(url);
 });
