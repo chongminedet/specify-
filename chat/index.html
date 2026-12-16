@@ -15,7 +15,25 @@
           <span class="brand-mark">!Help</span>
           <span class="brand-tagline">get access to your whole school platform and get help from within a chat box.</span>
         </a>
+        <button id="settingsBtn" class="settings-btn" type="button" aria-expanded="false" aria-controls="settingsPanel" title="AI settings">&#9881;</button>
       </header>
+
+      <!-- AI settings: the app's default model works with no setup; a user may
+           optionally paste their OWN API key. It is kept in this browser only
+           (localStorage) and sent with each message — never stored server-side. -->
+      <section id="settingsPanel" class="settings-panel" hidden aria-label="AI settings">
+        <h2 class="settings-title">AI settings</h2>
+        <p class="settings-hint">You are using the app's default AI — no setup needed. Optionally paste your own API key to use your own model credits instead.</p>
+        <label class="settings-label" for="brainKey">Your API key (optional)</label>
+        <input id="brainKey" class="settings-input" type="password" autocomplete="off" placeholder="nvapi-... or other provider key">
+        <label class="settings-label" for="brainModel">Model (optional, leave empty for default)</label>
+        <input id="brainModel" class="settings-input" type="text" autocomplete="off" placeholder="e.g. meta/llama-3.3-70b-instruct">
+        <div class="settings-actions">
+          <button id="settingsSave" class="settings-save" type="button">Save</button>
+          <button id="settingsClear" class="settings-clear" type="button">Use default</button>
+          <span id="settingsStatus" class="settings-status" role="status"></span>
+        </div>
+      </section>
 
       <main id="messages" class="messages" aria-live="polite" aria-relevant="additions text"></main>
 

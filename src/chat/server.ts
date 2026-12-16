@@ -457,13 +457,17 @@ const server = createServer(async (req, res) => {
       const body = await readBody(req);
       const text = String(body.text ?? "").trim();
       if (!text) return json(res, 400, { ok: false, error: "empty message" });
+      // Optional per-user model key (chat settings): used for THIS message only,
+      // forwarded straight to the provider and never stored or echoed back.
+      const userKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+      const userModel = typeof body.model === "string" ? body.model.trim() : "";
       if (BRAIN_MODE === "llm") {
         // Hosted brain: server-side tool loop, same SSE event shapes the
         // browser already renders. Text unchanged (literal-yes protocol).
         void runBrainTurn(brainHistory, text, {
           onTool: (name) =>
             emit({ type: "tool-status", text: `${name} is running; its result appears in the answer` }),
-        })
+        }, { apiKey: userKey, model: userModel })
           .then((answer) => {
             if (answer) emit({ type: "assistant-delta", text: answer });
             emit({ type: "assistant-done" });
@@ -506,7 +510,13 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/status") {
       const text = await runStatusText();
-      return json(res, 200, { ok: true, text });
+      // Ground truth about which brain is live — a model's self-reported name
+      // is unreliable (models misname themselves from training data).
+      const brain =
+        BRAIN_MODE === "llm"
+          ? `brain: hosted LLM (${BRAIN_DESCRIPTION})`
+          : "brain: OpenCode fallback (local service; no hosted key)";
+      return json(res, 200, { ok: true, text: `${text}\n${brain}` });
     }
     // Attempt questions (M9): the first read follows the site's own
     // start/continue button through the saved session (no browser); pages

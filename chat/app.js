@@ -838,7 +838,13 @@ form.addEventListener("submit", async (e) => {
     const res = await fetch("/message", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({
+        text,
+        // Optional per-user model key (settings panel). Sent per message,
+        // never stored server-side. Empty = use the app's default model.
+        apiKey: localStorage.getItem("school-help-brain-key") || "",
+        model: localStorage.getItem("school-help-brain-model") || "",
+      }),
     });
     if (!res.ok) {
       setBusy(false);
@@ -859,3 +865,45 @@ fetch("/video-status")
     if (running) renderDownloadJob(running);
   })
   .catch(() => {});
+
+// AI settings panel: optional per-user model key. Stored in this browser's
+// localStorage ONLY and sent per message; the server never persists it.
+const KEY_STORE = "school-help-brain-key";
+const MODEL_STORE = "school-help-brain-model";
+const settingsBtn = document.getElementById("settingsBtn");
+const settingsPanel = document.getElementById("settingsPanel");
+const brainKeyInput = document.getElementById("brainKey");
+const brainModelInput = document.getElementById("brainModel");
+const settingsStatus = document.getElementById("settingsStatus");
+
+function refreshSettings() {
+  const hasKey = !!localStorage.getItem(KEY_STORE);
+  brainKeyInput.value = localStorage.getItem(KEY_STORE) || "";
+  brainModelInput.value = localStorage.getItem(MODEL_STORE) || "";
+  settingsStatus.textContent = hasKey ? "using your own API key" : "using the app's default AI";
+}
+
+settingsBtn.addEventListener("click", () => {
+  const open = settingsPanel.hidden;
+  settingsPanel.hidden = !open;
+  settingsBtn.setAttribute("aria-expanded", String(open));
+  if (open) refreshSettings();
+});
+
+document.getElementById("settingsSave").addEventListener("click", () => {
+  const key = brainKeyInput.value.trim();
+  const model = brainModelInput.value.trim();
+  if (key) localStorage.setItem(KEY_STORE, key);
+  else localStorage.removeItem(KEY_STORE);
+  if (model) localStorage.setItem(MODEL_STORE, model);
+  else localStorage.removeItem(MODEL_STORE);
+  refreshSettings();
+  settingsStatus.textContent = key ? "saved — using your own API key" : "saved — using the app's default AI";
+});
+
+document.getElementById("settingsClear").addEventListener("click", () => {
+  localStorage.removeItem(KEY_STORE);
+  localStorage.removeItem(MODEL_STORE);
+  refreshSettings();
+  settingsStatus.textContent = "cleared — using the app's default AI";
+});

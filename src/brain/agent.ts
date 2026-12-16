@@ -8,8 +8,11 @@
  * the hosted chat page — no OpenCode install, no model account, no setup.
  *
  * Provider-agnostic: any OpenAI-compatible endpoint works via
- * BRAIN_BASE_URL (OpenAI, Azure OpenAI, OpenRouter, a local Ollama/LM Studio
- * server, ...). Set BRAIN_MODEL to that endpoint's tool-calling model.
+ * BRAIN_BASE_URL (NVIDIA, OpenAI, Azure OpenAI, OpenRouter, a local
+ * Ollama/LM Studio server, ...). The DEFAULT is NVIDIA's hosted catalog
+ * (https://integrate.api.nvidia.com/v1), so end users need no setup at all.
+ * Each user may instead supply their OWN API key (and optionally a model)
+ * from the chat box; it is used for their messages only and never stored.
  *
  * Safety invariants carried over from .opencode/agents/school-help.md are
  * enforced in CODE, not just in the prompt:
@@ -43,16 +46,26 @@ export interface BrainEvents {
   onTool?: (name: string) => void;
 }
 
-const BASE_URL = (process.env.BRAIN_BASE_URL ?? "https://api.openai.com/v1").replace(/\/$/, "");
-const MODEL = process.env.BRAIN_MODEL ?? "gpt-4o-mini";
-const API_KEY = process.env.BRAIN_API_KEY ?? process.env.OPENAI_API_KEY ?? "";
+const BASE_URL = (process.env.BRAIN_BASE_URL ?? "https://integrate.api.nvidia.com/v1").replace(/\/$/, "");
+// Default model is NVIDIA-hosted GLM 5.3 Flash: verified working through the
+// live API (2026-12-14) — fast, light reasoning, smart enough for this app.
+const MODEL = process.env.BRAIN_MODEL ?? "z-ai/glm-5.3-flash";
+const API_KEY = process.env.BRAIN_API_KEY ?? "";
 const MAX_STEPS = 8;
 
 export function isBrainConfigured(): boolean {
   return API_KEY.length > 0;
 }
 
-export const BRAIN_DESCRIPTION = `provider ${BASE_URL} model ${MODEL} ${isBrainConfigured() ? "key set" : "NO KEY SET"}`;
+/** Per-user model override (chat box "use my own key" mode). */
+export interface BrainOptions {
+  /** User-supplied API key; used instead of the server default when present. */
+  apiKey?: string;
+  /** User-supplied model id on the same endpoint; optional. */
+  model?: string;
+}
+
+export const BRAIN_DESCRIPTION = `provider ${BASE_URL} model ${MODEL} ${isBrainConfigured() ? "key set" : "NO KEY SET (users must supply their own key)"}`;
 
 /**
  * System prompt: the school-help rules that also live in
@@ -109,15 +122,22 @@ interface ChatCompletionResponse {
   }>;
 }
 
-async function chatCompletion(messages: BrainMessage[]): Promise<BrainToolCall[] | { content: string }> {
+async function chatCompletion(
+  messages: BrainMessage[],
+  apiKey: string,
+  model: string,
+): Promise<BrainToolCall[] | { content: string }> {
   const res = await fetch(`${BASE_URL}/chat/completions`, {
     method: "POST",
+    // Hard per-request cap: a hung provider call must never freeze the chat
+    // forever (network flake showed this live, 2026-12-14).
+    signal: AbortSignal.timeout(60_000),
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${API_KEY}`,
+      Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: MODEL,
+      model,
       messages,
       tools: SCHOOL_TOOLS.map((t) => ({
         type: "function",
@@ -147,15 +167,30 @@ export async function runBrainTurn(
   history: BrainMessage[],
   userText: string,
   events: BrainEvents = {},
+  options: BrainOptions = {},
 ): Promise<string> {
-  if (!isBrainConfigured()) {
-    throw new Error("no model provider key configured on the server (set BRAIN_API_KEY)");
+  const apiKey = (options.apiKey ?? "").trim() || API_KEY;
+  const model = (options.model ?? "").trim() || MODEL;
+  if (!apiKey) {
+    throw new Error(
+      "no model key available: the server has no BRAIN_API_KEY and no user key was supplied. Add your own API key in the chat settings.",
+    );
   }
   history.push({ role: "user", content: userText });
   const messages: BrainMessage[] = [{ role: "system", content: SYSTEM_PROMPT }, ...history];
 
   for (let step = 0; step < MAX_STEPS; step++) {
-    const result = await chatCompletion(messages);
+    let result: BrainToolCall[] | { content: string };
+    try {
+      result = await chatCompletion(messages, apiKey, model);
+    } catch (err) {
+      const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+      throw new Error(
+        timedOut
+          ? "the model provider timed out (network problem) — please ask again"
+          : `the model provider could not be reached: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     if (!Array.isArray(result)) {
       history.push({ role: "assistant", content: result.content });
       return result.content;
