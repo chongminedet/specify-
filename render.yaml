@@ -26,7 +26,7 @@ services:
         value: z-ai/glm-5.3-flash
       - key: SCHOOL_BRAIN
         value: llm
-      # Persistent state root — the disk above is mounted at /data:
+      # State root (ephemeral on the free plan - students re-login on restart):
       - key: DATA_DIR
         value: /data/.data
       - key: EMBEDDING_CACHE_DIR
