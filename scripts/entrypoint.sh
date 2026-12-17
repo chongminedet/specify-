@@ -15,15 +15,13 @@ fi
 
 # Seed the docs knowledge base on first boot only (marker file on the volume).
 # Runs the COMPILED kb modules — tsx is a dev dependency and not in the image.
+# Seeding runs in the BACKGROUND so the app binds its port immediately
+# (hosting health checks must not wait minutes for the model download).
 MARKER="$DATA_DIR/.kb-seeded"
 if [ ! -f "$MARKER" ]; then
-  echo "[entrypoint] first boot: seeding the documentation knowledge base..."
-  if node dist/kb/crawl.js && node dist/kb/index.js; then
-    touch "$MARKER"
-    echo "[entrypoint] knowledge base seeded"
-  else
-    echo "[entrypoint] KB seeding failed (non-fatal); askDocs will report no index"
-  fi
+  echo "[entrypoint] first boot: seeding the knowledge base in the background..."
+  ( node dist/kb/crawl.js && node dist/kb/index.js && touch "$MARKER" \
+    && echo "[entrypoint] knowledge base seeded" ) &
 else
   echo "[entrypoint] knowledge base already seeded"
 fi

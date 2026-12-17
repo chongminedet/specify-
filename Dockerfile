@@ -1,26 +1,38 @@
 # School Help — production image (Railway/Render/Fly or any Docker host).
 # Multi-stage: build with dev deps (tsc), run with prod deps + Chromium.
 # Playwright's Chromium serves the in-app MIVA login; ffmpeg serves video saves.
+#
+# NOTE: better-sqlite3 is a native module — the build stage MUST carry the
+# C++ toolchain (python3/make/g++). Slim images have none, which is what
+# broke the Render build on 2026-12-17 (node-gyp "not ok"). The compiled
+# node_modules are then reused in the runtime stage (same base = compatible).
 FROM node:24-bookworm-slim AS build
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 make g++ \
+  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npx tsc
+# Drop dev dependencies (typescript etc.) but KEEP the compiled native bits.
+RUN npm prune --omit=dev
 
 FROM node:24-bookworm-slim
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg \
+  && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
-# Hugging Face Spaces: /data is the runtime volume (free tier = ephemeral).
+# Persistent state root (/data). Hosts mount a volume here; on hosts without
+# one it is simply ephemeral and users sign in again after a restart.
 RUN mkdir -p /data && chmod 777 /data
 
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev \
-  && npx playwright install --with-deps chromium \
-  && npm cache clean --force
+# Reuse the build stage's node_modules (better-sqlite3 already compiled).
+COPY --from=build /app/node_modules ./node_modules
+COPY package.json ./
+# Chromium for the in-app MIVA login (system deps come with --with-deps).
+RUN node node_modules/playwright/cli.js install --with-deps chromium
 
 COPY --from=build /app/dist ./dist
 COPY chat ./chat
@@ -30,8 +42,7 @@ COPY scripts/entrypoint.sh ./scripts/entrypoint.sh
 RUN chmod +x scripts/entrypoint.sh
 
 # Public, non-secret site values (same as .env.example). Secrets come from the
-# host's environment — NEVER from this file. Persistent state lives on the
-# /data volume (mount one there in the host's dashboard).
+# host's environment — NEVER from this file.
 ENV BASE_URL=https://class.miva.university \
     LOGIN_PATH=/login \
     DASHBOARD_MARKER="My courses | Miva" \
