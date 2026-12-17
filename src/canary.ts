@@ -36,6 +36,7 @@ import { join } from "node:path";
 import { load } from "cheerio";
 import { readPage, SessionExpiredError, sisAuthHeaders } from "./auth/read.js";
 import { PROJECT_ROOT, originAndPath } from "./lib/config.js";
+import { readStateFile } from "./lib/data.js";
 import { acquireSchoolAccountLock } from "./lib/lock.js";
 import { apiUrl, endpoints, sisGetJson } from "./lib/sis-api.js";
 import { requireSelector } from "./selectors.js";
@@ -89,7 +90,7 @@ export function evaluateCoursePage(courseId: string, headingText: string, activi
 
 function dashboardUrl(): string {
   try {
-    const u = readFileSync(join(PROJECT_ROOT, "dashboard-url.txt"), "utf8").trim();
+    const u = readStateFile("dashboard-url.txt").trim();
     if (u) return u;
   } catch {
     // fall through

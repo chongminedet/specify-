@@ -54,6 +54,7 @@ import { pathToFileURL } from "node:url";
 import { load, type CheerioAPI } from "cheerio";
 import { readPage, SessionExpiredError } from "../auth/read.js";
 import { PROJECT_ROOT, baseUrl, originAndPath } from "../lib/config.js";
+import { readStateFile } from "../lib/data.js";
 import { acquireSchoolAccountLock } from "../lib/lock.js";
 import { requireSelector } from "../selectors.js";
 
@@ -116,7 +117,7 @@ function normalize(s: string): string {
 
 function dashboardUrl(): string {
   try {
-    const u = readFileSync(join(PROJECT_ROOT, "dashboard-url.txt"), "utf8").trim();
+    const u = readStateFile("dashboard-url.txt").trim();
     if (u) return u;
   } catch {
     // fall through to the error below

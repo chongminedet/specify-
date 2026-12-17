@@ -1,0 +1,29 @@
+# Dokploy / any Docker host: docker compose up -d
+# One service, one persistent volume. Env values come from the host's
+# environment or a local .env file next to this compose file (never committed).
+services:
+  school-help:
+    build: .
+    container_name: school-help
+    restart: unless-stopped
+    ports:
+      - "4317:4317"
+    environment:
+      # Secrets — set in Dokploy's "Environment" tab (or a local .env):
+      BRAIN_API_KEY: ${BRAIN_API_KEY}
+      # Pilot gate — comma-separated invite codes; empty = open sign-in:
+      INVITE_CODES: ${INVITE_CODES:-}
+      # Model defaults (NVIDIA hosted brain):
+      BRAIN_BASE_URL: ${BRAIN_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      BRAIN_MODEL: ${BRAIN_MODEL:-z-ai/glm-5.3-flash}
+      SCHOOL_BRAIN: ${SCHOOL_BRAIN:-llm}
+      # Persistent state root (the volume below):
+      DATA_DIR: /data/.data
+      EMBEDDING_CACHE_DIR: /data/cache/embedding-models
+      DOWNLOADS_DIR: /data/downloads
+    volumes:
+      - school-data:/data
+    # The image's entrypoint seeds the docs knowledge base on first boot.
+
+volumes:
+  school-data:

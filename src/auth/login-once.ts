@@ -42,7 +42,7 @@ import {
   loginPath,
   originAndPath,
 } from "../lib/config.js";
-import { ensureDataDir, storageStatePath } from "../lib/data.js";
+import { ensureDataDir, stateFile, storageStatePath } from "../lib/data.js";
 import { importAuthFile, setSesskey } from "./store.js";
 import { requireSelector } from "../selectors.js";
 
@@ -51,8 +51,8 @@ const PROGRESS_EVERY_MS = 15_000;
 const LOGIN_TIMEOUT_MS = 600_000; // 10 minutes for the user to finish logging in
 const SETTLE_MS = 2_000; // let post-login session-ID rotation settle before saving
 
-const userAgentFile = join(PROJECT_ROOT, "user-agent.txt");
-const dashboardUrlFile = join(PROJECT_ROOT, "dashboard-url.txt");
+const userAgentFile = stateFile("user-agent.txt");
+const dashboardUrlFile = stateFile("dashboard-url.txt");
 const fixturesPortalDir = join(PROJECT_ROOT, "fixtures", "portal");
 const dashboardCapturedHtml = join(fixturesPortalDir, "dashboard-captured.html");
 const dashboardTimeoutHtml = join(fixturesPortalDir, "dashboard-timeout-captured.html");

@@ -23,7 +23,7 @@ import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { PROJECT_ROOT, baseUrl, loginPath, originAndPath } from "../lib/config.js";
-import { ensureDataDir, storageStatePath } from "../lib/data.js";
+import { ensureDataDir, stateFile, storageStatePath } from "../lib/data.js";
 import { importAuthFile, setSesskey } from "./store.js";
 import { requireSelector } from "../selectors.js";
 
@@ -190,7 +190,7 @@ async function finishLogin(browser: Browser, context: BrowserContext, page: Page
   // school reads fail on a fresh server — the web login must write it too.
   try {
     const userAgent = await page.evaluate(() => navigator.userAgent);
-    writeFileSync(join(PROJECT_ROOT, "user-agent.txt"), `${userAgent}\n`, "utf8");
+    writeFileSync(stateFile("user-agent.txt"), `${userAgent}\n`, "utf8");
   } catch {
     // best-effort; reads will fail with a clear "no captured User-Agent" error
   }

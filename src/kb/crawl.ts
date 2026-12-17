@@ -25,6 +25,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { load } from "cheerio";
 import { PROJECT_ROOT, originAndPath } from "../lib/config.js";
+import { readStateFile } from "../lib/data.js";
 import { enqueue } from "../lib/queue.js";
 import { requireSelector } from "../selectors.js";
 
@@ -143,7 +144,7 @@ function userAgent(): string {
   // path); otherwise a stable crawler UA with NO browser version number
   // (decisions.md section 5: never hardcode a moving Chrome version).
   try {
-    const ua = readFileSync(userAgentFile, "utf8").trim();
+    const ua = readStateFile("user-agent.txt").trim();
     if (ua) return ua;
   } catch {
     // fall through

@@ -14,7 +14,7 @@
  * Secrets live in this folder: it must never be committed (see .gitignore) and
  * nothing here is ever logged or printed (hard constraint 5).
  */
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { PROJECT_ROOT } from "./config.js";
@@ -42,6 +42,25 @@ export function vectorDbPath(): string {
 /** Playwright storageState landing spot for `npm run login` (transient). */
 export function storageStatePath(): string {
   return join(dataDir(), "storage-state.json");
+}
+
+/**
+ * Runtime state that must SURVIVE container redeploys (user-agent.txt,
+ * dashboard-url.txt): lives under DATA_DIR (the mounted volume when hosted),
+ * never on the ephemeral container filesystem.
+ */
+export function stateFile(name: string): string {
+  return join(dataDir(), name);
+}
+
+/**
+ * Read a state file: DATA_DIR first (hosted volume), then the legacy
+ * project-root location (existing single-user setups keep working).
+ */
+export function readStateFile(name: string): string {
+  const primary = stateFile(name);
+  if (existsSync(primary)) return readFileSync(primary, "utf8");
+  return readFileSync(join(PROJECT_ROOT, name), "utf8");
 }
 
 let db: Database.Database | null = null;

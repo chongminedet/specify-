@@ -29,7 +29,7 @@ import {
   readCacheTtlSeconds,
 } from "../lib/config.js";
 import { requireAuthState } from "../lib/guard.js";
-import { openDataDb } from "../lib/data.js";
+import { openDataDb, readStateFile, stateFile } from "../lib/data.js";
 import { enqueue } from "../lib/queue.js";
 import { currentUserId } from "../lib/user-context.js";
 import { requireSelector } from "../selectors.js";
@@ -42,8 +42,8 @@ import {
 } from "./store.js";
 
 const MAX_HOPS = 5; // redirect chain limit
-const userAgentFile = join(PROJECT_ROOT, "user-agent.txt");
-const dashboardUrlFile = join(PROJECT_ROOT, "dashboard-url.txt");
+const userAgentFile = stateFile("user-agent.txt");
+const dashboardUrlFile = stateFile("dashboard-url.txt");
 /** SIS API origin proven in the fixtures (M4/M5 auth-header hardening). */
 const SIS_ORIGIN = "https://sis.miva.university";
 
@@ -178,7 +178,7 @@ function absorbSetCookie(jar: StoredCookie[], lines: string[], fromUrl: URL): bo
 
 function loadUserAgent(): string {
   try {
-    const ua = readFileSync(userAgentFile, "utf8").trim();
+    const ua = readStateFile("user-agent.txt").trim();
     if (ua) return ua;
   } catch {
     // fall through to the error below
@@ -191,7 +191,7 @@ function loadUserAgent(): string {
 
 function loadDashboardUrl(): string {
   try {
-    const u = readFileSync(dashboardUrlFile, "utf8").trim();
+    const u = readStateFile("dashboard-url.txt").trim();
     if (u) return u;
   } catch {
     // fall through to the error below

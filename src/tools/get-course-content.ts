@@ -18,6 +18,7 @@ import {
   SessionExpiredError,
 } from "../auth/read.js";
 import { PROJECT_ROOT, baseUrl, originAndPath } from "../lib/config.js";
+import { readStateFile } from "../lib/data.js";
 import { acquireSchoolAccountLock } from "../lib/lock.js";
 import { requireKey, requireSelector } from "../selectors.js";
 
@@ -71,7 +72,7 @@ function normalize(value: string): string {
 
 function dashboardUrl(): string {
   try {
-    const url = readFileSync(join(PROJECT_ROOT, "dashboard-url.txt"), "utf8").trim();
+    const url = readStateFile("dashboard-url.txt").trim();
     if (url) return url;
   } catch {
     // Report the missing login state with the same actionable hint as other tools.
