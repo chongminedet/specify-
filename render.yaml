@@ -1,26 +1,18 @@
 # Render Blueprint (https://render.com/docs/blueprint-spec) — one-click
 # deploy: Render Dashboard → New → Blueprint → point at this repo.
 #
-# IMPORTANT — persistence: this app stores accounts, MIVA sessions and the
-# docs index in SQLite on disk. Render persistent disks require a PAID
-# compute plan. The default below is the CHEAPEST WORKING setup
-# (0.5c-512mb + 1 GB disk ≈ $7.25/mo).
-#
-# To TRY IT FREE first (data will be lost on every restart — demo only):
-#   change `plan: 0.5c-512mb` to `plan: free` and comment out the `disk:`
-#   block. Everyone gets logged out on restarts and the docs index rebuilds
-#   on every wake-up. Fine for a look, not for a pilot.
+# IMPORTANT - FREE PLAN (no credit card, verified on render.com/pricing Dec
+# 2026): `plan: free` gives 512 MB RAM. NO disk (disks are paid-only), so on
+# every restart students just sign in again with school email + password -
+# that is exactly why the login is one step. The docs index rebuilds itself
+# on first boot. This is the demo/pilot config; upgrade later only if needed.
 services:
   - type: web
     name: school-help
     runtime: docker
-    plan: 0.5c-512mb # paid-with-disk is the working pilot setup; `free` = demo only
-    region: frankfurt # closest listed region to Nigeria; pick singapore if closer to you
+    plan: free # $0/mo, no card. The 512 MB RAM is the one risk (see below)
+    region: frankfurt
     healthCheckPath: /me
-    disk:
-      name: school-data
-      mountPath: /data # matches the Dockerfile ENV (DATA_DIR, caches, downloads)
-      sizeGB: 1 # smallest size; increase later if the video downloader fills it
     envVars:
       # Secrets — Render prompts for these at deploy (sync: false):
       - key: BRAIN_API_KEY
