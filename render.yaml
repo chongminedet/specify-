@@ -1,0 +1,43 @@
+# Render Blueprint (https://render.com/docs/blueprint-spec) — one-click
+# deploy: Render Dashboard → New → Blueprint → point at this repo.
+#
+# IMPORTANT — persistence: this app stores accounts, MIVA sessions and the
+# docs index in SQLite on disk. Render persistent disks require a PAID
+# compute plan. The default below is the CHEAPEST WORKING setup
+# (0.5c-512mb + 1 GB disk ≈ $7.25/mo).
+#
+# To TRY IT FREE first (data will be lost on every restart — demo only):
+#   change `plan: 0.5c-512mb` to `plan: free` and comment out the `disk:`
+#   block. Everyone gets logged out on restarts and the docs index rebuilds
+#   on every wake-up. Fine for a look, not for a pilot.
+services:
+  - type: web
+    name: school-help
+    runtime: docker
+    plan: 0.5c-512mb # paid-with-disk is the working pilot setup; `free` = demo only
+    region: frankfurt # closest listed region to Nigeria; pick singapore if closer to you
+    healthCheckPath: /me
+    disk:
+      name: school-data
+      mountPath: /data # matches the Dockerfile ENV (DATA_DIR, caches, downloads)
+      sizeGB: 1 # smallest size; increase later if the video downloader fills it
+    envVars:
+      # Secrets — Render prompts for these at deploy (sync: false):
+      - key: BRAIN_API_KEY
+        sync: false
+      - key: INVITE_CODES
+        sync: false
+      # Model defaults (hosted NVIDIA brain):
+      - key: BRAIN_BASE_URL
+        value: https://integrate.api.nvidia.com/v1
+      - key: BRAIN_MODEL
+        value: z-ai/glm-5.3-flash
+      - key: SCHOOL_BRAIN
+        value: llm
+      # Persistent state root — the disk above is mounted at /data:
+      - key: DATA_DIR
+        value: /data/.data
+      - key: EMBEDDING_CACHE_DIR
+        value: /data/cache/embedding-models
+      - key: DOWNLOADS_DIR
+        value: /data/downloads

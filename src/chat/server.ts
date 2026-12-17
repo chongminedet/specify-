@@ -157,7 +157,7 @@ const videoJobs = new Map<string, VideoJob>();
 let activeVideoJob: VideoJob | null = null;
 
 // PORT is the hosting convention (Railway/Render set PORT); CHAT_PORT still
-// wins when set explicitly (local LAN runs).
+// wins when set explicitly (local LAN runs). Bind 0.0.0.0 so proxies reach us.
 const PORT = Number.parseInt(process.env.CHAT_PORT ?? process.env.PORT ?? "4317", 10);
 // LAN exposure (owner decision 2026-12-01): bind to all interfaces so people on
 // the same network can open http://<LAN-IP>:<PORT>. There is NO authentication
@@ -603,14 +603,24 @@ const server = createServer(async (req, res) => {
         // browser already renders. Text unchanged (literal-yes protocol).
         // runAsUser scopes every school read + session-store call to this
         // account; the conversation history is per-user too.
+        // The reply STREAMS: every model text chunk becomes an assistant-delta
+        // as it is generated, so the browser types the answer out live.
+        let streamed = false;
         void runAsUser(user.id, () =>
           runBrainTurn(historyFor(user.id), text, {
             onTool: (name) =>
               emit({ type: "tool-status", text: `${name} is running; its result appears in the answer` }),
+            onDelta: (chunk) => {
+              streamed = true;
+              emit({ type: "assistant-delta", text: chunk });
+            },
           }, { apiKey: userKey, model: userModel }),
         )
           .then((answer) => {
-            if (answer) emit({ type: "assistant-delta", text: answer });
+            // Streaming already delivered the text piece by piece; only fall
+            // back to one full delta when nothing was streamed (empty reply
+            // or a provider that sent no content chunks).
+            if (answer && !streamed) emit({ type: "assistant-delta", text: answer });
             emit({ type: "assistant-done" });
           })
           .catch((err: unknown) => {

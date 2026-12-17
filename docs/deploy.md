@@ -2,7 +2,7 @@
 
 The app is one Docker container: the chat UI, the hosted AI brain, and the
 school tools. A release zip on GitHub does not "run" anywhere by itself — the
-host pulls this **repo** and runs it continuously. Two supported paths below.
+host pulls this **repo** and runs it continuously. Paths below.
 
 **Storage reality:** course materials are handled as *links* the student opens
 on the LMS with their own login — the server keeps almost nothing (database +
@@ -16,49 +16,52 @@ downloader saves big files, and those land on the persistent volume.
    release" → tag `v1.0.0`. This is for humans downloading the code; the host
    deploys from the repo, not the release file.
 
-## 2a. Dokploy (alternative: self-hosted, always-on)
+## 2a. Render (chosen path)
 
-Dokploy is a free, open-source PaaS you install on your own VPS. With Oracle
-Cloud's free-tier VM this whole setup costs **$0/month** — always-on, no
-sleeping, no size limits. Hetzner (~€4/mo) or DigitalOcean ($4–6/mo) work too.
+`render.yaml` is a Render **Blueprint** — one-click infrastructure-as-code.
 
-1. Get a VPS: Oracle Cloud Free Tier (free forever, 4 CPU/24 GB) or any
-   cheap provider. Ubuntu 22/24.
-2. Install Dokploy (one command from https://docs.dokploy.com) and open its
-   dashboard (it sets up HTTPS for itself).
-3. Create a **Project** → **Service → Compose** → connect the GitHub repo
-   `specify-`. Dokploy reads `docker-compose.yml` automatically.
-4. In the service's **Environment** tab set:
-   - `BRAIN_API_KEY` = `nvapi-...` (your NVIDIA key)
+1. https://render.com → sign up (Hobby workspace = $0/mo) → **New → Blueprint**
+   → connect the GitHub repo `specify-`. Render reads `render.yaml`.
+2. It prompts for the two secrets at deploy time:
+   - `BRAIN_API_KEY` = `nvapi-…` (your NVIDIA key)
    - `INVITE_CODES` = `pilot-1,pilot-2` (one per pilot student)
-   (Everything else has defaults in the compose file.)
-5. **Deploy**. The `school-data` volume keeps accounts, MIVA sessions and the
-   docs index alive across deploys automatically.
-6. Add a domain (Dokploy → Domains) for automatic HTTPS — e.g. a free
-   subdomain or your own domain pointed at the VPS.
+3. **Deploy.** First boot takes a few minutes (browser + docs index seeding).
+   You get `https://school-help.onrender.com` (HTTPS automatic).
 
-Same for any plain Docker host (no Dokploy): `docker compose up -d` with the
-same environment variables.
+### What it costs (verified against render.com/pricing, Dec 2026)
 
-## 2b. Railway (chosen path: fastest setup, free tier available)
+| Setup | Cost | Reality for this app |
+|---|---|---|
+| **`0.5c-512mb` + 1 GB disk** (the default in render.yaml) | **~$7.25/mo** | ✅ The working pilot setup — logins and data survive restarts |
+| Free (`plan: free`, no disk) | $0 | ⚠️ **Demo only:** Render persistent disks are paid-plan only, so every restart wipes accounts/sessions and the docs index rebuilds on each wake |
+| `1c-2g` + disk | ~$25/mo | ✅ More headroom (the school login runs a real browser; 512 MB is tight but workable) |
+
+To try it free first: edit render.yaml → `plan: free`, comment out the
+`disk:` block. Expect everyone to be logged out on restarts.
+
+Disks cost $0.25/GB/month (1 GB is plenty — materials are links). The model
+key (NVIDIA) is billed separately; flash models are cheap and new accounts
+carry free credits.
+
+Note: Render's cheapest paid plan is therefore ~$7.25/mo — if that's the
+spend, compare Railway Hobby at $5/mo (below), which includes the disk.
+
+## 2b. Railway (alternative)
 
 ### What it costs (verified against railway.com/pricing, Dec 2026)
 
 | Plan | Cost | Notes |
 |---|---|---|
-| **Free** | **$0/mo, no credit card** | $5/mo usage credits. Service sleeps after 5–10 min idle (~30–60 s first-request wake); 0.5 GB RAM and 0.5 GB volume per service — fine for a small pilot since materials are links, but the video downloader and heavy use may hit limits |
-| Hobby | $5/mo | Always-on, 5 GB volume, plenty of RAM — upgrade here if the pilot grows |
+| **Free** | **$0/mo, no credit card** | $5/mo usage credits. Service sleeps after 5–10 min idle (~30–60 s first-request wake); 0.5 GB RAM and 0.5 GB volume per service — usable for a small pilot since materials are links |
+| Hobby | $5/mo | Always-on, 5 GB volume, plenty of RAM — cheaper than Render's persistent tier |
 | Pro | $20/mo | Production scale; not needed for the pilot |
-
-The model key (NVIDIA) is billed separately — flash-tier models are cheap and
-new accounts carry free credits; check the usage page after the first week.
 
 1. https://railway.app → **New Project** → **Deploy from GitHub repo** →
    select `specify-`.
 2. Railway reads `railway.toml` + `Dockerfile` and builds automatically.
-3. **Add a volume** (Service → Volumes → Mount at `/data`). This keeps
-   accounts, MIVA sessions, downloads and the docs index alive across deploys.
-   Without it, everyone loses their login on every redeploy.
+3. **Add a volume** (Service → Volumes → Mount at `/data`) — keeps accounts,
+   MIVA sessions and the docs index alive across deploys. Without it, everyone
+   loses their login on every redeploy.
 4. **Variables** (Service → Variables):
 
    | Variable | Value | Notes |
@@ -70,8 +73,16 @@ new accounts carry free credits; check the usage page after the first week.
    | `INVITE_CODES` | `pilot-1,pilot-2,...` | **required for the pilot** — anyone without a code cannot sign in |
 
    (BASE_URL / LOGIN_PATH are already baked into the image as public values.)
-5. **Deploy**. First boot takes a few minutes (Chromium + the docs knowledge
-   base seed once). Railway gives you `https://<name>.up.railway.app`.
+5. **Deploy**. First boot takes a few minutes (browser + docs index seed once).
+   Railway gives you `https://<name>.up.railway.app`.
+
+## 2c. Dokploy (self-hosted alternative)
+
+Free, open-source PaaS on your own VPS (`docker-compose.yml` in the repo is
+for this path): install Dokploy on a VPS (Oracle free tier, Hetzner ~€4/mo,
+DigitalOcean $4–6/mo), create a **Compose** service pointing at the repo, set
+the same two secrets (`BRAIN_API_KEY`, `INVITE_CODES`), deploy. Always-on,
+no sleeping; you manage the server yourself.
 
 ## 3. Share with pilot students
 
