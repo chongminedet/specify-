@@ -16,7 +16,7 @@ downloader saves big files, and those land on the persistent volume.
    release" → tag `v1.0.0`. This is for humans downloading the code; the host
    deploys from the repo, not the release file.
 
-## 2a. Dokploy (recommended: free, self-hosted, always-on)
+## 2a. Dokploy (alternative: self-hosted, always-on)
 
 Dokploy is a free, open-source PaaS you install on your own VPS. With Oracle
 Cloud's free-tier VM this whole setup costs **$0/month** — always-on, no
@@ -40,7 +40,7 @@ sleeping, no size limits. Hetzner (~€4/mo) or DigitalOcean ($4–6/mo) work to
 Same for any plain Docker host (no Dokploy): `docker compose up -d` with the
 same environment variables.
 
-## 2b. Railway (fastest setup, has a free tier)
+## 2b. Railway (chosen path: fastest setup, free tier available)
 
 ### What it costs (verified against railway.com/pricing, Dec 2026)
 
