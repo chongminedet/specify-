@@ -44,6 +44,8 @@ export interface BrainToolCall {
 export interface BrainEvents {
   /** Fired before each tool execution (tool name only; args may carry handles). */
   onTool?: (name: string) => void;
+  /** Fired for each streamed text chunk of the model's reply (live typing). */
+  onDelta?: (text: string) => void;
 }
 
 const BASE_URL = (process.env.BRAIN_BASE_URL ?? "https://integrate.api.nvidia.com/v1").replace(/\/$/, "");
@@ -75,6 +77,8 @@ export const BRAIN_DESCRIPTION = `provider ${BASE_URL} model ${MODEL} ${isBrainC
 export const SYSTEM_PROMPT = `You are the school help agent for one student at MIVA Open University. You help the student navigate the school website and their own data by CALLING THE SCHOOL TOOLS, not from memory. Answer school questions by calling the tools; use the tools' numbers and words exactly. Keep answers SHORT and plain text. Call tools sequentially, never in parallel. Use only VERIFIED selectors/field keys inside the tools; never invent a selector, endpoint, URL, date, fee, grade or rule — if the data says unknown or not published, say so.
 
 Call a school tool ONLY to answer a message the student just sent. If a message can be answered without the school site, answer with NO tool call. If a tool reports SESSION_EXPIRED, tell the student their saved login expired and to run the login step, then stop.
+
+Efficiency: use the fewest tool calls that answer the question. getCourseList already lists every course with its status — for progress or readiness questions answer from it (add getVideoProgress only when video progress is asked) and do NOT call getCourseContent for every course unless the student asks about one specific course.
 
 Documentation answers: cite the source URL for every answer. If askDocs finds nothing, say you do not know from the indexed MIVA documentation, and give help@miva.university, +234 700 044 4000, WhatsApp +234 913 230 0000.
 
@@ -113,19 +117,35 @@ function gateBlock(name: string, args: Record<string, unknown>, history: BrainMe
   return null;
 }
 
-interface ChatCompletionResponse {
+interface ChatCompletionChunk {
   choices?: Array<{
-    message?: {
+    delta?: {
       content?: string | null;
-      tool_calls?: BrainToolCall[];
+      tool_calls?: Array<{
+        index?: number;
+        id?: string;
+        type?: string;
+        function?: { name?: string; arguments?: string };
+      }>;
     };
   }>;
+  error?: { message?: string };
 }
 
+/**
+ * One model call, STREAMED: content chunks are forwarded through onDelta as
+ * they land, so the chat types the answer out live instead of receiving one
+ * block at the end (the browser already renders assistant-delta
+ * incrementally). Tool-call deltas are reassembled across chunks (ids and
+ * arguments arrive fragmented). The 60 s cap covers the whole stream — same
+ * hard bound as the old non-streaming call, so a hung provider still cannot
+ * freeze the chat.
+ */
 async function chatCompletion(
   messages: BrainMessage[],
   apiKey: string,
   model: string,
+  onDelta?: (text: string) => void,
 ): Promise<BrainToolCall[] | { content: string }> {
   const res = await fetch(`${BASE_URL}/chat/completions`, {
     method: "POST",
@@ -144,17 +164,74 @@ async function chatCompletion(
         function: { name: t.name, description: t.description, parameters: t.inputSchema },
       })),
       tool_choice: "auto",
+      stream: true,
     }),
   });
   if (!res.ok) {
     const detail = (await res.text()).slice(0, 300);
     throw new Error(`model provider returned HTTP ${res.status}: ${detail}`);
   }
-  const data = (await res.json()) as ChatCompletionResponse;
-  const msg = data.choices?.[0]?.message;
-  if (!msg) throw new Error("model provider returned no message");
-  if (msg.tool_calls && msg.tool_calls.length > 0) return msg.tool_calls;
-  return { content: msg.content ?? "" };
+  if (!res.body) throw new Error("model provider returned no stream");
+
+  const decoder = new TextDecoder();
+  const toolCalls = new Map<number, BrainToolCall>();
+  let content = "";
+  let buffer = "";
+  let sawDone = false;
+
+  const handleFrame = (raw: string): void => {
+    const line = raw.trim();
+    if (!line.startsWith("data:")) return; // SSE event/comment line
+    const payload = line.slice(5).trim();
+    if (payload === "[DONE]") {
+      sawDone = true;
+      return;
+    }
+    let chunk: ChatCompletionChunk;
+    try {
+      chunk = JSON.parse(payload) as ChatCompletionChunk;
+    } catch {
+      return; // keep-alive or partial frame
+    }
+    if (chunk.error) {
+      throw new Error(`model provider stream error: ${chunk.error.message ?? "unknown"}`);
+    }
+    const delta = chunk.choices?.[0]?.delta;
+    if (delta?.content) {
+      content += delta.content;
+      onDelta?.(delta.content);
+    }
+    for (const tc of delta?.tool_calls ?? []) {
+      const index = tc.index ?? 0;
+      const acc =
+        toolCalls.get(index) ??
+        ({ id: "", type: "function", function: { name: "", arguments: "" } } as BrainToolCall);
+      if (tc.id) acc.id = tc.id;
+      if (tc.type) acc.type = tc.type as "function";
+      if (tc.function?.name) acc.function.name += tc.function.name;
+      if (tc.function?.arguments) acc.function.arguments += tc.function.arguments;
+      toolCalls.set(index, acc);
+    }
+  };
+
+  const reader = res.body.getReader();
+  while (!sawDone) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let nl = buffer.indexOf("\n");
+    while (nl >= 0) {
+      handleFrame(buffer.slice(0, nl));
+      buffer = buffer.slice(nl + 1);
+      nl = buffer.indexOf("\n");
+    }
+  }
+  if (!sawDone && buffer.trim()) handleFrame(buffer); // trailing frame
+
+  if (toolCalls.size > 0) {
+    return [...toolCalls.entries()].sort((a, b) => a[0] - b[0]).map(([, call]) => call);
+  }
+  return { content };
 }
 
 /**
@@ -182,7 +259,7 @@ export async function runBrainTurn(
   for (let step = 0; step < MAX_STEPS; step++) {
     let result: BrainToolCall[] | { content: string };
     try {
-      result = await chatCompletion(messages, apiKey, model);
+      result = await chatCompletion(messages, apiKey, model, events.onDelta);
     } catch (err) {
       const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
       throw new Error(

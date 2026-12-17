@@ -104,6 +104,16 @@ function addPermission(payload) {
 }
 
 let streamBubble = null;
+// Transient "Thinking…" note shown the moment the bridge accepts a message,
+// until the first real event arrives (the wireframe has no status line, and
+// the first model step takes a couple of seconds with nothing on screen).
+let thinkingBubble = null;
+function clearThinking() {
+  if (thinkingBubble) {
+    thinkingBubble.remove();
+    thinkingBubble = null;
+  }
+}
 
 // Video downloads (/video <cmid> [quality]): one live progress line that is
 // updated in place, then replaced by the saved-file report or the error.
@@ -137,15 +147,21 @@ function renderDownloadJob(job) {
 function handleEvent(msg) {
   switch (msg.type) {
     case "assistant-delta":
+      clearThinking();
       if (!streamBubble) streamBubble = addAssistant("");
       streamBubble.textContent += msg.text;
       messages.scrollTop = messages.scrollHeight;
       break;
     case "assistant-done":
+      clearThinking();
       streamBubble = null;
       setBusy(false);
       break;
     case "tool-status":
+      clearThinking();
+      // Streaming continues in the same bubble otherwise, which would put the
+      // rest of the answer ABOVE this tool line — start a fresh bubble here.
+      streamBubble = null;
       addBubble("tool", msg.text);
       break;
     case "permission":
@@ -162,6 +178,7 @@ function handleEvent(msg) {
       );
       break;
     case "notice":
+      clearThinking();
       streamBubble = null;
       setBusy(false);
       addBubble("note", msg.text);
@@ -1048,6 +1065,10 @@ form.addEventListener("submit", async (e) => {
         const data = await res.json().catch(() => ({}));
         addBubble("note", data.error ? `The message could not be sent: ${data.error}` : "The message could not be sent.");
       }
+    } else {
+      // Accepted: show life immediately — the first event (thinking, a tool
+      // line, or streamed text) replaces this note within a couple seconds.
+      thinkingBubble = addBubble("note", "Thinking…");
     }
   } catch {
     setBusy(false);

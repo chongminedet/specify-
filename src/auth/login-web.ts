@@ -29,6 +29,18 @@ import { requireSelector } from "../selectors.js";
 
 const SETTLE_MS = 2_000;
 const STEP_TIMEOUT_MS = 45_000;
+// The real CAS -> Moodle chain is several redirects over a slow network. A
+// fixed 3 s wait lost that race once (browser already on the dashboard, check
+// ran before the page rendered) — poll patiently instead.
+const CONFIRM_TIMEOUT_MS = 45_000;
+const POLL_MS = 750;
+// Post-submit polling (mirrors login-once.ts): the CAS -> LMS redirect chain
+// alone takes ~4-5 s live, and the dashboard DOM may not be ready the moment
+// the URL changes. A single fixed 3 s check here produced false failures with
+// the browser already sitting on the logged-in courses page (seen live
+// 2026-12-17) — the session was valid but got thrown away.
+const POLL_INTERVAL_MS = 1_000;
+const LOGIN_POLL_MS = 25_000;
 
 const fixturesPortalDir = join(PROJECT_ROOT, "fixtures", "portal");
 
@@ -57,14 +69,68 @@ function onLoginRoute(urlLike: string): boolean {
 }
 
 async function dashboardReached(page: Page): Promise<boolean> {
-  const marker = requireSelector("auth.logoutLink");
-  let present = false;
-  try {
-    present = (await page.$(marker)) !== null;
-  } catch {
-    present = false;
+  if (onLoginRoute(page.url())) return false;
+  // Two VERIFIED signals (src/selectors.ts): the body page class is
+  // server-rendered and present early; the logout link can lag behind in a
+  // JS-rendered user menu — that lag once made a SUCCESSFUL login look
+  // failed (page was /my/courses.php but the message said "check your
+  // password"). Either confirmed marker counts; never invent selectors.
+  for (const slot of ["auth.logoutLink", "SEL.dashboard.marker"]) {
+    try {
+      if ((await page.$(requireSelector(slot))) !== null) return true;
+    } catch {
+      // try the next marker
+    }
   }
-  return present && !onLoginRoute(page.url());
+  return false;
+}
+
+/**
+ * Poll until the login resolves: confirmed dashboard, the email-code step,
+ * or (last resort) budget exhausted. A final re-check closes the gap where
+ * the marker appears between the last poll and the timeout.
+ */
+async function waitForOutcome(page: Page): Promise<"dashboard" | "code" | "timeout"> {
+  const codeSel = requireSelector("login.verifyCodeInput");
+  const started = Date.now();
+  while (Date.now() - started <= CONFIRM_TIMEOUT_MS) {
+    try {
+      if (await dashboardReached(page)) return "dashboard";
+      if ((await page.$(codeSel)) !== null) return "code";
+    } catch {
+      // navigation raced the check (or the browser blinked); keep polling
+    }
+    await page.waitForTimeout(POLL_MS);
+  }
+  try {
+    if (await dashboardReached(page)) return "dashboard";
+  } catch {
+    // fall through
+  }
+  return "timeout";
+}
+
+function safeUrl(page: Page): string {
+  try {
+    return page.url();
+  } catch {
+    return "about:blank";
+  }
+}
+
+/**
+ * Diagnostic capture of a failed attempt: the page exactly as the browser
+ * left it, saved under fixtures/portal/ (same rule as the CLI's timeout
+ * capture — on disk only, never printed; hard constraint 5: fill() sets the
+ * password as a DOM property, which page.content() does not serialize).
+ */
+async function captureFailure(page: Page, name: string): Promise<void> {
+  try {
+    mkdirSync(fixturesPortalDir, { recursive: true });
+    writeFileSync(join(fixturesPortalDir, name), await page.content(), "utf8");
+  } catch {
+    // best-effort: a broken page must not mask the real error message
+  }
 }
 
 /** One pending login per user; holds the browser until the code step finishes. */
@@ -116,19 +182,33 @@ export async function startMivaLogin(userId: string, email: string, password: st
     await page.fill(passSel, password); // used once; never stored or logged
     await page.click(submitSel);
 
-    // Either the verification-code step appears, or we land on the dashboard.
-    await page.waitForTimeout(3_000);
-    if (await dashboardReached(page)) {
-      return await finishLogin(browser, context, page);
-    }
+    // Poll: either the verification-code step appears, or we land on the
+    // dashboard. Both are checked every second until the window closes —
+    // the code step can also arrive later than a single fixed wait sees.
     const codeSel = requireSelector("login.verifyCodeInput");
-    const codeInput = await page.$(codeSel).catch(() => null);
-    if (codeInput) {
-      pendingLogins.set(userId, { browser, context, page });
-      return { status: "need_code" };
+    const deadline = Date.now() + LOGIN_POLL_MS;
+    for (;;) {
+      if (await dashboardReached(page)) {
+        return await finishLogin(browser, context, page);
+      }
+      const codeInput = await page.$(codeSel).catch(() => null);
+      if (codeInput) {
+        pendingLogins.set(userId, { browser, context, page });
+        return { status: "need_code" };
+      }
+      if (Date.now() >= deadline) break;
+      await page.waitForTimeout(POLL_INTERVAL_MS);
     }
     // Nothing recognized happened; report honestly (never echo credentials).
-    const message = `Login did not complete (page: ${originAndPath(page.url())}). Check the email and password and try again.`;
+    // Capture the page first so a repeat failure can be diagnosed instead of
+    // guessed at (saved to disk only, never printed — login-once.ts rules).
+    await captureFailure(page, "login-failed-captured.html");
+    // Honest failure text: only blame the password when we are still on the
+    // login page. If the LMS responded but confirmation failed, say that.
+    const where = page.url();
+    const message = onLoginRoute(where)
+      ? `Login did not complete (page: ${originAndPath(where)}). Check the email and password and try again.`
+      : `The school page responded (page: ${originAndPath(where)}) but the login could not be confirmed. Nothing was saved — please try again.`;
     await context.close();
     await browser.close();
     return { status: "failed", message };
@@ -152,11 +232,17 @@ export async function submitLoginCode(userId: string, code: string): Promise<Log
     const submitSel = requireSelector("login.verifySubmit");
     await pending.page.fill(codeSel, code);
     await pending.page.click(submitSel);
-    await pending.page.waitForTimeout(3_000);
+    // Same polling as step 1: the redirect after Verify can outlast a single
+    // fixed wait (CAS -> LMS chain is ~4-5 s live).
+    const deadline = Date.now() + LOGIN_POLL_MS;
+    while (!(await dashboardReached(pending.page)) && Date.now() < deadline) {
+      await pending.page.waitForTimeout(POLL_INTERVAL_MS);
+    }
     if (await dashboardReached(pending.page)) {
       return await finishLogin(pending.browser, pending.context, pending.page);
     }
     pendingLogins.delete(userId);
+    await captureFailure(pending.page, "login-failed-captured.html");
     await pending.context.close();
     await pending.browser.close();
     return { status: "failed", message: "That code was not accepted. Start the login again." };
