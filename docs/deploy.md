@@ -13,6 +13,20 @@ host pulls this **repo** and runs it continuously. Below is the full flow.
 
 ## 2. Railway (app hosting)
 
+### What it costs (verified against railway.com/pricing, Dec 2026)
+
+| Plan | Cost | Notes |
+|---|---|---|
+| **Free** | **$0/mo, no credit card** | $5/mo usage credits. Service sleeps after 5–10 min idle (~30–60 s first-request wake); 0.5 GB RAM and 0.5 GB volume per service — fine for a small pilot, tight for video downloads and under load |
+| Hobby | $5/mo | Always-on, 5 GB volume, plenty of RAM — upgrade here if the pilot grows |
+| Pro | $20/mo | Production scale; not needed for the pilot |
+
+The model key (NVIDIA) is billed separately — flash-tier models are cheap and
+new accounts carry free credits; check the usage page after the first week.
+
+Cheapest alternative: Oracle Cloud Free Tier (free forever VM, 4 CPU/24 GB) —
+run the same Docker image there; more setup, manual HTTPS.
+
 1. https://railway.app → **New Project** → **Deploy from GitHub repo** →
    select `specify-`.
 2. Railway reads `railway.toml` + `Dockerfile` and builds automatically.
