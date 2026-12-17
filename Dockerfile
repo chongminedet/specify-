@@ -14,6 +14,9 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
+# Hugging Face Spaces: /data is the runtime volume (free tier = ephemeral).
+RUN mkdir -p /data && chmod 777 /data
+
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev \
   && npx playwright install --with-deps chromium \

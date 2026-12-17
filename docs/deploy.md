@@ -16,7 +16,28 @@ downloader saves big files, and those land on the persistent volume.
    release" → tag `v1.0.0`. This is for humans downloading the code; the host
    deploys from the repo, not the release file.
 
-## 2a. Render (chosen path)
+## 2a. Hugging Face Spaces (chosen path: free, NO credit card)
+
+HF Spaces run the real Docker container (browser login included), give a
+permanent `https://<you>-<space>.hf.space` URL with HTTPS, and the free CPU
+tier (2 vCPU / 16 GB RAM) is plenty. Sign-up is email only — never asks for a
+card. Tradeoffs: the space sleeps when unused (first visit after sleep is
+slow, ~30–60 s) and its disk is not guaranteed across rebuilds (students just
+re-sign with school email + password — a one-step login by design).
+
+1. https://huggingface.co → sign up (free, email only).
+2. **New Space** → name it e.g. `school-help` → SDK: **Docker** → visibility
+   Public (or Private). The repo's `README.md` carries the Space config.
+3. Put the code in the Space: in this project folder run
+   `git remote add hf https://huggingface.co/spaces/<you>/school-help`
+   then `git push hf main` (or use the website's *Files → Upload*).
+4. **Settings → Variables and secrets** (runtime) — set the same five as
+   Railway: `BRAIN_API_KEY`, `BRAIN_MODEL`, `BRAIN_BASE_URL`, `SCHOOL_BRAIN`,
+   `INVITE_CODES`.
+5. **Build** (first build ~5–10 min: installs Chromium + ffmpeg). When green,
+   open `https://<you>-school-help.hf.space`.
+
+## 2b. Render (alternative)
 
 `render.yaml` is a Render **Blueprint** — one-click infrastructure-as-code.
 
@@ -46,7 +67,7 @@ carry free credits.
 Note: Render's cheapest paid plan is therefore ~$7.25/mo — if that's the
 spend, compare Railway Hobby at $5/mo (below), which includes the disk.
 
-## 2b. Railway (alternative)
+## 2c. Railway (alternative)
 
 ### What it costs (verified against railway.com/pricing, Dec 2026)
 
@@ -76,7 +97,7 @@ spend, compare Railway Hobby at $5/mo (below), which includes the disk.
 5. **Deploy**. First boot takes a few minutes (browser + docs index seed once).
    Railway gives you `https://<name>.up.railway.app`.
 
-## 2c. Dokploy (self-hosted alternative)
+## 2d. Dokploy (self-hosted alternative)
 
 Free, open-source PaaS on your own VPS (`docker-compose.yml` in the repo is
 for this path): install Dokploy on a VPS (Oracle free tier, Hetzner ~€4/mo,
