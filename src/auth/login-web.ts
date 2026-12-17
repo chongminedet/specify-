@@ -1,0 +1,216 @@
+/**
+ * In-app MIVA login (multi-user): the student types their MIVA email + password
+ * ONCE in the chat box; this module drives the real CAS login in a headless
+ * browser and keeps ONLY the resulting session (cookies, SIS JWT, sesskey).
+ *
+ * Hard constraint 5 (secrets): the password is passed straight into the form
+ * fill and then dropped — it is NEVER stored, written to disk, or logged, not
+ * even hashed. Error messages never echo it. The saved session lives in the
+ * per-user session store (.data/app.sqlite, scoped by user-context).
+ *
+ * Selectors come from src/selectors.ts ONLY (VERIFIED slots: the live CAS
+ * form render of 2026-12-16 and the captured SIS verify-code component).
+ *
+ * Flow (from the real CAS page + captured SIS login component):
+ *   1. goto CAS login URL (login-once.ts rules: no query-string logging)
+ *   2. fill email/password, click Login
+ *   3. if the email verification-code step appears (input[name="code"]),
+ *      the caller surfaces a code prompt and completes via submitLoginCode()
+ *   4. otherwise wait for the verified logout marker (auth.logoutLink),
+ *      settle, then import the storage state into the user's store
+ */
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { PROJECT_ROOT, baseUrl, loginPath, originAndPath } from "../lib/config.js";
+import { ensureDataDir, storageStatePath } from "../lib/data.js";
+import { importAuthFile, setSesskey } from "./store.js";
+import { requireSelector } from "../selectors.js";
+
+const SETTLE_MS = 2_000;
+const STEP_TIMEOUT_MS = 45_000;
+
+const fixturesPortalDir = join(PROJECT_ROOT, "fixtures", "portal");
+
+function loginUrl(): string {
+  const lp = loginPath();
+  if (/^https?:\/\//i.test(lp)) return lp;
+  return new URL(lp, `${baseUrl()}/`).toString();
+}
+
+function extractSesskey(html: string): string | undefined {
+  const patterns = [
+    /["']?sesskey["']?\s*[:=]\s*["']([a-zA-Z0-9]+)["']/i,
+    /[?&]sesskey=([a-zA-Z0-9]+)/i,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(html);
+    if (m?.[1]) return m[1];
+  }
+  return undefined;
+}
+
+function onLoginRoute(urlLike: string): boolean {
+  const u = new URL(urlLike);
+  const p = u.pathname.toLowerCase();
+  return p === "/login" || p.startsWith("/login/") || p === "/cas" || p.startsWith("/cas/") || u.search.includes("authCASattras");
+}
+
+async function dashboardReached(page: Page): Promise<boolean> {
+  const marker = requireSelector("auth.logoutLink");
+  let present = false;
+  try {
+    present = (await page.$(marker)) !== null;
+  } catch {
+    present = false;
+  }
+  return present && !onLoginRoute(page.url());
+}
+
+/** One pending login per user; holds the browser until the code step finishes. */
+interface PendingLogin {
+  browser: Browser;
+  context: BrowserContext;
+  page: Page;
+}
+const pendingLogins = new Map<string, PendingLogin>();
+
+async function launch(): Promise<Browser> {
+  try {
+    return await chromium.launch({ headless: true });
+  } catch {
+    // fall through to system channels (same order as login-once.ts)
+  }
+  for (const channel of ["msedge", "chrome"] as const) {
+    try {
+      return await chromium.launch({ headless: true, channel });
+    } catch {
+      // try the next channel
+    }
+  }
+  throw new Error("No browser could be started (install Chromium: npx playwright install chromium)");
+}
+
+export type LoginOutcome =
+  | { status: "ok"; cookies: number; localStorage: number }
+  | { status: "need_code" } // email verification code sent; call submitLoginCode
+  | { status: "failed"; message: string };
+
+/**
+ * Step 1: credentials in, session (or a code prompt) out. The password never
+ * leaves this function's scope. Output is plain text; nothing is logged.
+ */
+export async function startMivaLogin(userId: string, email: string, password: string): Promise<LoginOutcome> {
+  const browser = await launch();
+  let context: BrowserContext | undefined;
+  try {
+    context = await browser.newContext();
+    const page = await context.newPage();
+    await page.goto(loginUrl(), { waitUntil: "domcontentloaded", timeout: STEP_TIMEOUT_MS });
+
+    const emailSel = requireSelector("login.usernameInput");
+    const passSel = requireSelector("login.passwordInput");
+    const submitSel = requireSelector("login.submit");
+
+    await page.fill(emailSel, email);
+    await page.fill(passSel, password); // used once; never stored or logged
+    await page.click(submitSel);
+
+    // Either the verification-code step appears, or we land on the dashboard.
+    await page.waitForTimeout(3_000);
+    if (await dashboardReached(page)) {
+      return await finishLogin(browser, context, page);
+    }
+    const codeSel = requireSelector("login.verifyCodeInput");
+    const codeInput = await page.$(codeSel).catch(() => null);
+    if (codeInput) {
+      pendingLogins.set(userId, { browser, context, page });
+      return { status: "need_code" };
+    }
+    // Nothing recognized happened; report honestly (never echo credentials).
+    const message = `Login did not complete (page: ${originAndPath(page.url())}). Check the email and password and try again.`;
+    await context.close();
+    await browser.close();
+    return { status: "failed", message };
+  } catch (err) {
+    if (context) await context.close().catch(() => undefined);
+    await browser.close().catch(() => undefined);
+    return { status: "failed", message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * Step 2 (only when startMivaLogin said need_code): submit the emailed code.
+ */
+export async function submitLoginCode(userId: string, code: string): Promise<LoginOutcome> {
+  const pending = pendingLogins.get(userId);
+  if (!pending) {
+    return { status: "failed", message: "No login is waiting for a code. Start the login again." };
+  }
+  try {
+    const codeSel = requireSelector("login.verifyCodeInput");
+    const submitSel = requireSelector("login.verifySubmit");
+    await pending.page.fill(codeSel, code);
+    await pending.page.click(submitSel);
+    await pending.page.waitForTimeout(3_000);
+    if (await dashboardReached(pending.page)) {
+      return await finishLogin(pending.browser, pending.context, pending.page);
+    }
+    pendingLogins.delete(userId);
+    await pending.context.close();
+    await pending.browser.close();
+    return { status: "failed", message: "That code was not accepted. Start the login again." };
+  } catch (err) {
+    pendingLogins.delete(userId);
+    await pending.context.close().catch(() => undefined);
+    await pending.browser.close().catch(() => undefined);
+    return { status: "failed", message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Shared tail: settle, capture state, import into the per-user store. */
+async function finishLogin(browser: Browser, context: BrowserContext, page: Page): Promise<LoginOutcome> {
+  await page.waitForTimeout(SETTLE_MS); // session-ID rotation settles (decisions.md §5)
+  const dashboardHtml = await page.content();
+  // Diagnostic capture only; stays on disk, never printed (login-once.ts rules).
+  try {
+    mkdirSync(fixturesPortalDir, { recursive: true });
+    writeFileSync(join(fixturesPortalDir, "dashboard-captured.html"), dashboardHtml, "utf8");
+  } catch {
+    // best-effort
+  }
+  const authPath = storageStatePath();
+  await context.storageState({ path: authPath });
+  const imported = importAuthFile(authPath); // per-user via currentUserId()
+  unlinkSync(authPath);
+  const sesskey = extractSesskey(dashboardHtml);
+  if (sesskey) setSesskey(sesskey);
+  // The User-Agent captured from THIS browser session is what every later
+  // fetch read reuses verbatim (login-once.ts rule). Without this file the
+  // school reads fail on a fresh server — the web login must write it too.
+  try {
+    const userAgent = await page.evaluate(() => navigator.userAgent);
+    writeFileSync(join(PROJECT_ROOT, "user-agent.txt"), `${userAgent}\n`, "utf8");
+  } catch {
+    // best-effort; reads will fail with a clear "no captured User-Agent" error
+  }
+  await context.close();
+  await browser.close();
+  return { status: "ok", cookies: imported.cookies, localStorage: imported.localStorage };
+}
+
+/** Cleanup for shutdown paths. */
+export async function closePendingLogins(): Promise<void> {
+  for (const [id, p] of pendingLogins) {
+    pendingLogins.delete(id);
+    await p.context.close().catch(() => undefined);
+    await p.browser.close().catch(() => undefined);
+  }
+}
+
+/** For CLI parity with login-once: the fixtures dir name in messages. */
+export function fixturesNote(): string {
+  return `fixtures/portal/${basename("dashboard-captured.html")}`;
+}
+
+void ensureDataDir;

@@ -1,0 +1,13 @@
+# Railway configuration — deploy from this repo; the Dockerfile builds the app.
+# Volumes: add ONE volume in the Railway dashboard mounted at /data
+# (it holds .data/ — accounts, sessions, caches, KB vectors — and downloads).
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+startCommand = "sh scripts/entrypoint.sh"
+healthcheckPath = "/me"
+healthcheckTimeout = 300
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5

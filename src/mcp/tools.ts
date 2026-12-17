@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PROJECT_ROOT } from "../lib/config.js";
 import { requireAuthState } from "../lib/guard.js";
+import { pendingTicketPath } from "../lib/user-context.js";
 
 export function textResult(text: string, isError = false): { content: Array<{ type: "text"; text: string }>; isError?: boolean } {
   return isError ? { content: [{ type: "text", text }], isError: true } : { content: [{ type: "text", text }] };
@@ -69,7 +70,7 @@ export async function sessionStatusText(): Promise<string> {
   }
 
   let pending = "no";
-  const pendingPath = join(PROJECT_ROOT, "pending-ticket.json");
+  const pendingPath = pendingTicketPath();
   if (existsSync(pendingPath)) {
     try {
       const p = JSON.parse(readFileSync(pendingPath, "utf8")) as { expires_at?: string };

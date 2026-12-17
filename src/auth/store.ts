@@ -13,6 +13,7 @@
 import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { authStatePath } from "../lib/config.js";
 import { openDataDb } from "../lib/data.js";
+import { currentUserId } from "../lib/user-context.js";
 
 /** One cookie as stored by Playwright storageState (values are secrets). */
 export interface StoredCookie {
@@ -38,9 +39,9 @@ function nowIso(): string {
 export function loadCookies(): StoredCookie[] {
   const rows = openDataDb()
     .prepare(
-      "SELECT domain, path, name, value, expires, httpOnly, secure, sameSite FROM cookies ORDER BY rowid",
+      "SELECT domain, path, name, value, expires, httpOnly, secure, sameSite FROM cookies WHERE user_id = ? ORDER BY rowid",
     )
-    .all() as Array<{
+    .all(currentUserId()) as Array<{
     domain: string;
     path: string;
     name: string;
@@ -65,15 +66,16 @@ export function loadCookies(): StoredCookie[] {
 /** Replace the whole jar in one transaction (the rotation write-back). */
 export function saveCookies(jar: StoredCookie[]): void {
   const db = openDataDb();
-  const del = db.prepare("DELETE FROM cookies");
+  const del = db.prepare("DELETE FROM cookies WHERE user_id = ?");
   const ins = db.prepare(
-    `INSERT INTO cookies (domain, path, name, value, expires, httpOnly, secure, sameSite)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO cookies (user_id, domain, path, name, value, expires, httpOnly, secure, sameSite)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   db.transaction(() => {
-    del.run();
+    del.run(currentUserId());
     for (const c of jar) {
       ins.run(
+        currentUserId(),
         c.domain,
         c.path,
         c.name,
@@ -88,37 +90,37 @@ export function saveCookies(jar: StoredCookie[]): void {
 }
 
 export function hasSession(): boolean {
-  const row = openDataDb().prepare("SELECT COUNT(*) AS n FROM cookies").get() as { n: number };
+  const row = openDataDb().prepare("SELECT COUNT(*) AS n FROM cookies WHERE user_id = ?").get(currentUserId()) as { n: number };
   return row.n > 0;
 }
 
 export function getLocalStorage(origin: string, name: string): string | undefined {
   const row = openDataDb()
-    .prepare("SELECT value FROM local_storage WHERE origin = ? AND name = ?")
-    .get(origin, name) as { value: string } | undefined;
+    .prepare("SELECT value FROM local_storage WHERE user_id = ? AND origin = ? AND name = ?")
+    .get(currentUserId(), origin, name) as { value: string } | undefined;
   return row?.value;
 }
 
 export function setLocalStorage(origin: string, name: string, value: string): void {
   openDataDb()
     .prepare(
-      `INSERT INTO local_storage (origin, name, value) VALUES (?, ?, ?)
-       ON CONFLICT (origin, name) DO UPDATE SET value = excluded.value`,
+      `INSERT INTO local_storage (user_id, origin, name, value) VALUES (?, ?, ?, ?)
+       ON CONFLICT (user_id, origin, name) DO UPDATE SET value = excluded.value`,
     )
-    .run(origin, name, value);
+    .run(currentUserId(), origin, name, value);
 }
 
 export function setMeta(key: string, value: string): void {
   openDataDb()
     .prepare(
-      `INSERT INTO session_meta (key, value, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      `INSERT INTO session_meta (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
     )
-    .run(key, value, nowIso());
+    .run(currentUserId(), key, value, nowIso());
 }
 
 export function getMeta(key: string): string | undefined {
-  const row = openDataDb().prepare("SELECT value FROM session_meta WHERE key = ?").get(key) as
+  const row = openDataDb().prepare("SELECT value FROM session_meta WHERE user_id = ? AND key = ?").get(currentUserId(), key) as
     | { value: string }
     | undefined;
   return row?.value;
@@ -151,15 +153,15 @@ export function importAuthFile(authPath: string): { cookies: number; localStorag
   }
   const db = openDataDb();
   const insCookie = db.prepare(
-    `INSERT INTO cookies (domain, path, name, value, expires, httpOnly, secure, sameSite)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (domain, path, name) DO UPDATE SET
+    `INSERT INTO cookies (user_id, domain, path, name, value, expires, httpOnly, secure, sameSite)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (user_id, domain, path, name) DO UPDATE SET
        value = excluded.value, expires = excluded.expires,
        httpOnly = excluded.httpOnly, secure = excluded.secure, sameSite = excluded.sameSite`,
   );
   const insLs = db.prepare(
-    `INSERT INTO local_storage (origin, name, value) VALUES (?, ?, ?)
-     ON CONFLICT (origin, name) DO UPDATE SET value = excluded.value`,
+    `INSERT INTO local_storage (user_id, origin, name, value) VALUES (?, ?, ?, ?)
+     ON CONFLICT (user_id, origin, name) DO UPDATE SET value = excluded.value`,
   );
   let cookieCount = 0;
   let lsCount = 0;
@@ -167,6 +169,7 @@ export function importAuthFile(authPath: string): { cookies: number; localStorag
     for (const c of raw.cookies ?? []) {
       if (!c?.name || !c?.domain) continue;
       insCookie.run(
+        currentUserId(),
         c.domain.toLowerCase(),
         c.path || "/",
         c.name,
@@ -181,7 +184,7 @@ export function importAuthFile(authPath: string): { cookies: number; localStorag
     for (const origin of raw.origins ?? []) {
       for (const entry of origin.localStorage ?? []) {
         if (!entry?.name) continue;
-        insLs.run(origin.origin, entry.name, entry.value);
+        insLs.run(currentUserId(), origin.origin, entry.name, entry.value);
         lsCount += 1;
       }
     }
@@ -189,7 +192,7 @@ export function importAuthFile(authPath: string): { cookies: number; localStorag
     // drop them (performance item 1). NOTE: deliberately NOT done in
     // saveCookies, which also runs on every mid-session cookie rotation and
     // would flush the cache on each request.
-    db.prepare("DELETE FROM http_cache").run();
+    db.prepare("DELETE FROM http_cache WHERE user_id = ?").run(currentUserId());
   })();
   return { cookies: cookieCount, localStorage: lsCount };
 }

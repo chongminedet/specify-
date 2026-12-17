@@ -32,32 +32,66 @@ function unverified(slot: string, provenance: string): SelectorEntry {
 }
 
 export const selectors = {
-  /** Login page (CAS / Moodle) — fixtures/login.html not yet captured. */
+  /** Login page (CAS / Moodle) — VERIFIED 2026-12-16 from a live headless
+   *  render of https://class.miva.university/login (redirects to
+   *  sis.miva.university/cas/login?service=...lms...). The rendered form has
+   *  exactly three controls: input[name="email"] (placeholder "Email
+   *  Address"), input[name="password"] (type password), and a button with
+   *  text "Login". Playwright getByLabel/getByPlaceholder forms below match
+   *  that capture literally. */
   login: {
-    // UNVERIFIED — awaiting specify/fixtures/login.html (auto-capture after the
-    // user's first headed login). Fill ONLY from that file.
-    form: unverified(
-      "SEL.login.form",
-      "awaiting specify/fixtures/login.html (auto-capture post-login); copy the value from that file only",
-    ),
-    usernameInput: unverified(
-      "SEL.login.usernameInput",
-      "awaiting specify/fixtures/login.html; copy the value from that file only",
-    ),
+    form: {
+      slot: "login.form",
+      value: "input[name=\"email\"]",
+      status: "VERIFIED",
+      provenance:
+        "live headless render of the CAS login page 2026-12-16: form control input[name=email] present (placeholder 'Email Address')",
+    } satisfies SelectorEntry,
+    usernameInput: {
+      slot: "login.usernameInput",
+      value: "input[name=\"email\"]",
+      status: "VERIFIED",
+      provenance:
+        "live headless render of the CAS login page 2026-12-16: input[name=email] literally present (placeholder 'Email Address')",
+    } satisfies SelectorEntry,
     // The password field's SELECTOR may be recorded here, but the field's
     // contents must never be read or logged (hard constraint 5).
-    passwordInput: unverified(
-      "SEL.login.passwordInput",
-      "awaiting specify/fixtures/login.html; selector only — never read or log the field's contents",
-    ),
-    submit: unverified(
-      "SEL.login.submit",
-      "awaiting specify/fixtures/login.html; copy the value from that file only",
-    ),
+    passwordInput: {
+      slot: "login.passwordInput",
+      value: "input[name=\"password\"]",
+      status: "VERIFIED",
+      provenance:
+        "live headless render of the CAS login page 2026-12-16: input[name=password] literally present (type password); selector only — never read or log the field's contents",
+    } satisfies SelectorEntry,
+    submit: {
+      slot: "login.submit",
+      value: "button:has-text(\"Login\")",
+      status: "VERIFIED",
+      provenance:
+        "live headless render of the CAS login page 2026-12-16: button with literal text 'Login' (type=button) is the only button on the form",
+    } satisfies SelectorEntry,
     errorBanner: unverified(
-      "SEL.login.error",
-      "awaiting specify/fixtures/login.html; copy the value from that file only",
+      "login.error",
+      "no error banner seen in the 2026-12-16 capture (login not attempted); capture a failed login before verifying",
     ),
+    // Optional second step (email verification code), VERIFIED from the SIS
+    // login component captured in fixtures/sis/scripts/*_8156-*.js.txt:
+    // input name:"code", inputMode numeric, autoComplete "one-time-code",
+    // placeholder "Enter your verification code"; submit button text "Verify".
+    verifyCodeInput: {
+      slot: "login.verifyCodeInput",
+      value: "input[name=\"code\"]",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/sis/scripts/exam-portal-root___next_static_chunks_8156-cbf5605721ec6dcc.js.txt, verified 2026-12-16: name:'code' literally present on the verification-code input (placeholder 'Enter your verification code')",
+    } satisfies SelectorEntry,
+    verifySubmit: {
+      slot: "login.verifySubmit",
+      value: "button:has-text(\"Verify\")",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/sis/scripts/exam-portal-root___next_static_chunks_8156-cbf5605721ec6dcc.js.txt, verified 2026-12-16: submit button with literal text 'Verify' on the code form",
+    } satisfies SelectorEntry,
   },
 
   /** Dashboard — fixtures/portal/dashboard-captured.html, captured 2026-11-24. */
@@ -433,6 +467,84 @@ export const selectors = {
       value: "input[type='radio'], input[type='checkbox']",
       status: "VERIFIED",
       provenance: "fixtures/lms/quiz-attempt.html (2026-12-04): option input; checked = selected on the site",
+    } satisfies SelectorEntry,
+    // M11 write forms — captured live 2026-12-16 by scripts/m11-capture-forms.ts
+    // (fixtures/lms/*.html, gitignored: they carry live sesskey values).
+    // These selectors are used to BUILD POSTs; nothing here posts by itself.
+    attemptAnswersForm: {
+      slot: "activity.attemptAnswersForm",
+      value: "form[action*='processattempt']",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/lms/quiz-attempt.html (2026-12-16): the responseform posts to /mod/quiz/processattempt.php; on quiz-summary.html the same selector matches the 'Submit all and finish' form, told apart by its finishattempt hidden input",
+    } satisfies SelectorEntry,
+    attemptFinishInput: {
+      slot: "activity.attemptFinishInput",
+      value: "input[name='finishattempt']",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/lms/quiz-summary.html (2026-12-16): hidden input carrying the finish signal; the 'Submit all and finish' button itself has no name",
+    } satisfies SelectorEntry,
+    attemptNextButton: {
+      slot: "activity.attemptNextButton",
+      value: "input[name='next']",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/lms/quiz-attempt.html (2026-12-16): submit input name=next value='Next page' (page 2 of 10); absent on the final page — read it from the page, never assume it exists",
+    } satisfies SelectorEntry,
+    attemptPreviousButton: {
+      slot: "activity.attemptPreviousButton",
+      value: "input[name='previous']",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/quiz-attempt.html (2026-12-16): submit input name=previous value='Previous page'",
+    } satisfies SelectorEntry,
+    forumDiscussLink: {
+      slot: "activity.forumDiscussLink",
+      value: "a[href*='discuss.php']",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/lms/forum-view.html (2026-12-16): each discussion row links mod/forum/discuss.php?d=<id> (this LMS's forums are single-discussion, so the view opens one thread)",
+    } satisfies SelectorEntry,
+    forumReplyLink: {
+      slot: "activity.forumReplyLink",
+      value: "a[href*='post.php'][href*='reply=']",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/lms/forum-discuss.html (2026-12-16): every post's Reply link is post.php?reply=<postid>#mformforum — this LMS omits discussion= on reply links",
+    } satisfies SelectorEntry,
+    forumReplyForm: {
+      slot: "activity.forumReplyForm",
+      value: "form[action*='post.php']",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/lms/forum-reply-form.html (2026-12-16): form action is the relative 'post.php' (resolve against the form page URL); fields _qf__mod_forum_post_form, subject, message[text], message[format]=1, message[itemid], reply/parent/discussion/forum/course, submitbutton='Post to forum'",
+    } satisfies SelectorEntry,
+    forumReplySubject: {
+      slot: "activity.forumReplySubject",
+      value: "input[name='subject']",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/lms/forum-reply-form.html (2026-12-16): text input prefilled with the discussion subject ('Week 1: Discussion Forum')",
+    } satisfies SelectorEntry,
+    forumReplyMessage: {
+      slot: "activity.forumReplyMessage",
+      value: "textarea[name='message[text]']",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/lms/forum-reply-form.html (2026-12-16): the Atto editor's textarea; sibling hidden message[format]=1 (HTML) and message[itemid] carry the editor state",
+    } satisfies SelectorEntry,
+    forumReplySubmit: {
+      slot: "activity.forumReplySubmit",
+      value: "input[name='submitbutton']",
+      status: "VERIFIED",
+      provenance: "fixtures/lms/forum-reply-form.html (2026-12-16): submit input value='Post to forum'",
+    } satisfies SelectorEntry,
+    forumNotice: {
+      slot: "activity.forumNotice",
+      value: "#user-notifications",
+      status: "VERIFIED",
+      provenance:
+        "fixtures/lms/forum-reply-form.html (2026-12-16): #user-notifications container exists on the clean form (empty); Moodle puts the rejection reason there when post.php re-renders and the 'post successfully added' notice there after a successful redirect",
     } satisfies SelectorEntry,
     lessonPdfFrame: {
       slot: "activity.lessonPdfFrame",

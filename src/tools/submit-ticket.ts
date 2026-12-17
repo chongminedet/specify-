@@ -32,10 +32,11 @@ import { join } from "node:path";
 import { SessionExpiredError } from "../auth/read.js";
 import { PROJECT_ROOT, originAndPath } from "../lib/config.js";
 import { acquireSchoolAccountLock } from "../lib/lock.js";
+import { pendingTicketPath } from "../lib/user-context.js";
 import { apiUrl, endpoints, sisGetJson, sisPostJson } from "../lib/sis-api.js";
 import { optionalKey } from "../selectors.js";
 
-const PENDING_FILE = join(PROJECT_ROOT, "pending-ticket.json");
+const PENDING_FILE = (): string => pendingTicketPath();
 
 interface PendingTicket {
   tokenHash: string;
@@ -75,7 +76,7 @@ function canonicalFieldString(routeUrl: string, body: Record<string, unknown>): 
 }
 
 function deletePending(reason: string): void {
-  if (existsSync(PENDING_FILE)) rmSync(PENDING_FILE);
+  if (existsSync(PENDING_FILE())) rmSync(PENDING_FILE());
   console.log(`Pending state deleted (${reason}). The queue reservation is released.`);
 }
 
@@ -114,12 +115,12 @@ export async function submitTicket(rawToken: string, dryRun: boolean, confirmAns
     // NOTE: no process.exit() inside this try — it would skip the finally
     // release. Failures throw (outer catch exits non-zero after release);
     // success paths return normally (exit 0).
-    if (!existsSync(PENDING_FILE)) {
+    if (!existsSync(PENDING_FILE())) {
       throw new Error(
         "No pending ticket found. Run ticket-prepare first (a second submit after success also lands here).",
       );
     }
-    const pending = JSON.parse(readFileSync(PENDING_FILE, "utf8")) as PendingTicket;
+    const pending = JSON.parse(readFileSync(PENDING_FILE(), "utf8")) as PendingTicket;
 
     if (!(await resolveConfirmation(confirmAnswer))) {
       deletePending("confirmation was not the literal yes");

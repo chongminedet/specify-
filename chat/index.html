@@ -15,8 +15,42 @@
           <span class="brand-mark">!Help</span>
           <span class="brand-tagline">get access to your whole school platform and get help from within a chat box.</span>
         </a>
-        <button id="settingsBtn" class="settings-btn" type="button" aria-expanded="false" aria-controls="settingsPanel" title="AI settings">&#9881;</button>
+        <div class="top-actions">
+          <span id="whoami" class="whoami" hidden></span>
+          <button id="accountBtn" class="settings-btn" type="button" aria-expanded="false" aria-controls="accountPanel" title="Account">&#128100;</button>
+          <button id="settingsBtn" class="settings-btn" type="button" aria-expanded="false" aria-controls="settingsPanel" title="AI settings">&#9881;</button>
+        </div>
       </header>
+
+      <!-- Account panel: ONE login — school email + school password. The app
+           account is keyed to the school email automatically. The password is
+           used once to log in and is never stored or logged (constraint 5). -->
+      <section id="accountPanel" class="settings-panel" hidden aria-label="Account">
+        <h2 class="settings-title">Sign in</h2>
+        <p class="settings-hint">Sign in with your school (MIVA) email and password — that's all. Your password is used once to log you in and is never saved.</p>
+        <label class="settings-label" for="mivaEmail">School email</label>
+        <input id="mivaEmail" class="settings-input" type="email" autocomplete="username" placeholder="your MIVA email">
+        <label class="settings-label" for="mivaPass">School password</label>
+        <input id="mivaPass" class="settings-input" type="password" autocomplete="current-password" placeholder="used once, never stored">
+        <label class="settings-label" for="inviteCode">Invite code (pilot)</label>
+        <input id="inviteCode" class="settings-input" type="text" autocomplete="off" placeholder="code from your pilot organiser">
+        <div class="settings-actions">
+          <button id="mivaSubmit" class="settings-save" type="button">Sign in</button>
+          <span id="mivaStatus" class="settings-status" role="status"></span>
+        </div>
+        <div id="mivaCodeRow" hidden>
+          <p class="settings-hint">MIVA emailed you a verification code — enter it below.</p>
+          <label class="settings-label" for="mivaCode">Verification code</label>
+          <input id="mivaCode" class="settings-input" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="code from email">
+          <div class="settings-actions">
+            <button id="mivaCodeSubmit" class="settings-save" type="button">Submit code</button>
+            <span id="mivaCodeStatus" class="settings-status" role="status"></span>
+          </div>
+        </div>
+        <div class="settings-actions">
+          <button id="logoutBtn" class="settings-clear" type="button">Sign out</button>
+        </div>
+      </section>
 
       <!-- AI settings: the app's default model works with no setup; a user may
            optionally paste their OWN API key. It is kept in this browser only
@@ -52,7 +86,8 @@
         <div class="quiz-foot">
           <button id="quizPrev" class="quiz-btn" type="button">Previous</button>
           <button id="quizNext" class="quiz-btn" type="button">Next</button>
-          <button id="quizFinish" class="quiz-btn primary" type="button">Finish attempt</button>
+          <button id="quizFinish" class="quiz-btn ghost" type="button">Finish locally</button>
+          <button id="quizSubmit" class="quiz-btn primary" type="button">Submit to MIVA</button>
         </div>
       </section>
 

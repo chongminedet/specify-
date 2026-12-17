@@ -387,6 +387,18 @@ button:focus-visible, a:focus-visible { outline: none; box-shadow: var(--focus);
 .results h2 { margin: 0 0 6px; font-size: 14px; }
 .results p { margin: 4px 0; font-size: 13px; color: var(--muted); }
 .results p strong { color: var(--ink); }
+.results-actions { margin-top: 10px; }
+.results-actions button {
+  min-height: 38px;
+  padding: 8px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+.results-actions button:hover { background: var(--accent-hover); }
 @keyframes message-in {
   from { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: translateY(0); }
@@ -476,3 +488,19 @@ button:focus-visible, a:focus-visible { outline: none; box-shadow: var(--focus);
 }
 .settings-save { background: var(--brand); border-color: var(--brand); color: #fff; }
 .settings-status { font-size: 11px; opacity: 0.7; }
+
+/* Account panel (multi-user: sign in / register / connect MIVA) */
+.top-actions { display: flex; align-items: center; gap: 6px; margin-right: 10px; }
+.settings-btn { margin-right: 0; }
+.whoami { font-size: 12px; opacity: 0.8; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auth-tabs { display: flex; gap: 8px; margin-bottom: 10px; }
+.auth-tab {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.auth-tab.active { background: var(--brand); border-color: var(--brand); color: #fff; }

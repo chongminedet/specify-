@@ -25,14 +25,17 @@
  * leaving the school domain is refused, same rule as scrapePage.
  */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 import { fetchBytesWithSession, isSchoolHost, SessionExpiredError } from "../auth/read.js";
 import { PROJECT_ROOT, baseUrl, originAndPath } from "../lib/config.js";
 import { acquireSchoolAccountLock } from "../lib/lock.js";
+import { userFolderName } from "../lib/user-context.js";
 
-/** Where downloads land (created on first use). */
+/** Where downloads land (created on first use). DOWNLOADS_DIR overrides the
+ *  root so hosting can point it at a persistent volume. */
 export function downloadDir(): string {
-  return join(PROJECT_ROOT, "MIVA_Downloads");
+  const root = (process.env.DOWNLOADS_DIR ?? "").trim();
+  return root ? resolve(root, userFolderName()) : join(PROJECT_ROOT, "MIVA_Downloads", userFolderName());
 }
 
 export interface DownloadResult {

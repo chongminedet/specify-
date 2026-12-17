@@ -26,6 +26,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PROJECT_ROOT } from "./config.js";
+import { pendingTicketPath } from "./user-context.js";
 
 export type QueueJob<T> = () => Promise<T> | T;
 export interface EnqueueOptions {
@@ -45,7 +46,7 @@ export function releaseQueueReservation(): void {
 }
 
 function crossProcessReservation(): string | null {
-  const pendingPath = join(PROJECT_ROOT, "pending-ticket.json");
+  const pendingPath = pendingTicketPath();
   if (!existsSync(pendingPath)) return null;
   try {
     const pending = JSON.parse(readFileSync(pendingPath, "utf8")) as { expires_at?: string };

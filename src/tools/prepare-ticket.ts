@@ -48,10 +48,11 @@ import { join } from "node:path";
 import { getLocalStorage } from "../auth/store.js";
 import { PROJECT_ROOT, originAndPath } from "../lib/config.js";
 import { acquireSchoolAccountLock } from "../lib/lock.js";
+import { pendingTicketPath } from "../lib/user-context.js";
 import { apiUrl, endpoints, sisGetJson } from "../lib/sis-api.js";
 import { requireKey } from "../selectors.js";
 
-const PENDING_FILE = join(PROJECT_ROOT, "pending-ticket.json");
+const PENDING_FILE = (): string => pendingTicketPath();
 
 /** Only these values are ever sent (fixture vocabularies, see header). */
 const LETTER_TYPES = [
@@ -135,10 +136,10 @@ export async function prepareTicket(input: {
   try {
     // NOTE: no process.exit() inside this try — it would skip the finally
     // release. Failures throw; the outer catch exits non-zero after release.
-    if (existsSync(PENDING_FILE)) {
+    if (existsSync(PENDING_FILE())) {
       throw new Error(
         "A pending ticket already exists. Submit or cancel it first (npm run ticket-submit).\n" +
-          `Pending state file: ${PENDING_FILE}`,
+          `Pending state file: ${PENDING_FILE()}`,
       );
     }
     if (!input.subject || !input.message) {
@@ -228,7 +229,7 @@ export async function prepareTicket(input: {
     console.log("  fields exist in the captured content; the API is Bearer-authenticated JSON.");
     console.log("");
     console.log(`Field hash: ${fieldHash}`);
-    console.log(`Pending state: ${PENDING_FILE} (token stored ONLY as a hash)`);
+    console.log(`Pending state: ${PENDING_FILE()} (token stored ONLY as a hash)`);
     console.log(`Submission TTL: ${ttl} s (expires ${new Date(now.getTime() + ttl * 1000).toISOString()})`);
     console.log("");
     console.log("SUBMISSION HANDLE (printed exactly once, never stored or logged):");
@@ -238,7 +239,7 @@ export async function prepareTicket(input: {
     console.log("A queue reservation is now held: unrelated school requests are refused until submit or cancel.");
 
     writeFileSync(
-      PENDING_FILE,
+      PENDING_FILE(),
       JSON.stringify(
         {
           tokenHash,

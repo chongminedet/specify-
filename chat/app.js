@@ -195,10 +195,14 @@ source.onerror = () => {
 };
 
 // ---------- Continue Attempt card — the chat is the assessment client ----------
-// Attempt state lives ONLY in this browser (localStorage). The bridge only
-// reads question pages; nothing here is submitted to MIVA, and no quiz ever
-// opens the school site — the timer runs from a stored deadline timestamp, so
+// Attempt state lives ONLY in this browser (localStorage). The bridge reads
+// question pages; answers stay on this device until the student presses
+// Submit to MIVA — that prepares an exact-content summary and waits for the
+// literal yes (checked server-side) before anything is posted. No quiz ever
+// opens the school site: the timer runs from a stored deadline timestamp, so
 // a refresh or Back keeps the question and the remaining time.
+// A prepared write waiting for that yes: { kind, token, endpoint, hint }.
+let pendingWrite = null;
 const attemptCard = document.getElementById("attemptCard");
 const attemptSubtitle = document.getElementById("attemptSubtitle");
 const attemptName = document.getElementById("attemptName");
@@ -214,6 +218,7 @@ const quizBody = document.getElementById("quizBody");
 const quizPrev = document.getElementById("quizPrev");
 const quizNext = document.getElementById("quizNext");
 const quizFinish = document.getElementById("quizFinish");
+const quizSubmit = document.getElementById("quizSubmit");
 
 const ATTEMPT_KEY = "school-help-attempt";
 let attempt = null;
@@ -350,6 +355,7 @@ function setCardFromQuiz(cmid, data) {
       finished: false,
       view: "chat",
       results: null,
+      submitted: null,
     };
     saveAttempt();
   }
@@ -401,6 +407,9 @@ function adoptAttempt(cmid, a, fresh) {
     finished: false,
     view: "quiz",
     results: null,
+    // A submission confirmed earlier stays confirmed when the same attempt
+    // is re-adopted; a fresh attempt starts unsubmitted.
+    submitted: (sameAttempt && attempt.submitted) || null,
   };
   saveAttempt();
 }
@@ -485,6 +494,8 @@ function renderQuestion() {
   quizPosition.textContent = total ? `Question ${attempt.currentQ} of ${total}` : "";
   quizPrev.disabled = idx <= 0;
   quizNext.disabled = idx < 0 || idx >= total - 1;
+  quizSubmit.disabled = !!attempt.submitted;
+  quizSubmit.textContent = attempt.submitted ? "Submitted" : "Submit to MIVA";
 
   const q = (attempt.questions || []).find((x) => x.number === attempt.currentQ);
   if (!q) {
@@ -540,7 +551,8 @@ function renderQuestion() {
 
   const note = document.createElement("p");
   note.className = "qcard-note";
-  note.textContent = "Answers are saved on this device only — nothing is sent to MIVA.";
+  note.textContent =
+    "Answers are saved on this device only. Press Submit to MIVA when you are ready — nothing is sent until you type yes.";
   card.appendChild(note);
 
   quizBody.appendChild(card);
@@ -608,12 +620,89 @@ function renderResults() {
   box.appendChild(time);
 
   const note = document.createElement("p");
-  note.textContent =
-    "Answers are kept on this device and were not submitted to MIVA.";
+  note.className = "results-note";
+  note.textContent = attempt.submitted
+    ? `Submitted to MIVA on ${new Date(attempt.submitted.at).toLocaleString()}.`
+    : "Not submitted yet — answers are kept on this device. Use Submit to MIVA to send them (you confirm with the literal yes).";
   box.appendChild(note);
+
+  if (!attempt.submitted && attempt.attemptId) {
+    // The gate after a local finish: same prepare -> exact summary -> yes flow.
+    const actions = document.createElement("div");
+    actions.className = "results-actions";
+    const submit = document.createElement("button");
+    submit.type = "button";
+    submit.textContent = "Submit to MIVA";
+    submit.addEventListener("click", () => void prepareQuizSubmit());
+    actions.appendChild(submit);
+    box.appendChild(actions);
+  }
 
   messages.appendChild(box);
   messages.scrollTop = messages.scrollHeight;
+}
+
+// The server confirmed the submission: flip local state, update the results
+// note in place, and stop the Submit controls from offering it twice.
+function markSubmitted() {
+  if (!attempt || attempt.submitted) return;
+  attempt.submitted = { at: Date.now() };
+  saveAttempt();
+  quizSubmit.disabled = true;
+  quizSubmit.textContent = "Submitted";
+  const box = messages.querySelector(".results");
+  if (box) {
+    const note = box.querySelector(".results-note");
+    if (note) note.textContent = `Submitted to MIVA on ${new Date(attempt.submitted.at).toLocaleString()}.`;
+    const actions = box.querySelector(".results-actions");
+    if (actions) actions.remove();
+  }
+}
+
+// M11: prepare (read-only) -> the exact per-question summary appears in chat
+// -> the literal yes. The bridge owns the one POST; this browser never posts
+// by itself, and the bot never picks an answer — only the student's own
+// letters travel (unknown letters are rejected server-side, not guessed).
+async function prepareQuizSubmit() {
+  if (pendingWrite) {
+    addBubble("note", `A submission is already waiting for your yes (${pendingWrite.hint}). Type yes to send it, or cancel.`);
+    return;
+  }
+  if (!attempt || !attempt.cmid || !attempt.attemptId) {
+    addBubble("note", "No open attempt to submit — start or continue the quiz first.");
+    return;
+  }
+  if (attempt.submitted) {
+    addBubble("note", "This attempt was already submitted to MIVA.");
+    return;
+  }
+  const wait = addBubble("note", "Reading the attempt on MIVA to build the exact list (nothing is sent yet)...");
+  try {
+    const res = await fetch("/quiz-submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        step: "prepare",
+        cmid: attempt.cmid,
+        attemptId: String(attempt.attemptId),
+        answers: attempt.answers || {},
+      }),
+    });
+    const data = await res.json();
+    wait.remove();
+    if (!data.ok) {
+      addBubble("note", data.text || data.error || "Could not prepare the submission.");
+      return;
+    }
+    pendingWrite = { kind: "quiz", token: data.token, endpoint: "/quiz-submit", hint: "this quiz submission" };
+    addAssistant(data.summary);
+    attempt.view = "chat";
+    saveAttempt();
+    showChat();
+  } catch {
+    wait.remove();
+    addBubble("note", "The bridge is not reachable — nothing was prepared.");
+  }
 }
 
 attemptPrimary.addEventListener("click", async () => {
@@ -648,6 +737,7 @@ quizNext.addEventListener("click", () => {
 });
 
 quizFinish.addEventListener("click", () => finishAttempt("manual"));
+quizSubmit.addEventListener("click", () => void prepareQuizSubmit());
 
 // Restore after a refresh: the card, the countdown and the open question all
 // come back exactly as they were.
@@ -669,6 +759,62 @@ form.addEventListener("submit", async (e) => {
   const text = input.value.trim();
   if (!text) return;
   input.value = "";
+
+  // ---- M11 write gate: a prepared post/submission waits for the literal yes
+  // This runs BEFORE every other command so a "yes" can never fall through to
+  // the assistant and nothing else can fire the pending write. The bridge
+  // re-checks the same literal server-side before its one POST; anything but
+  // yes leaves the plan pending, and cancel discards it without sending.
+  if (pendingWrite) {
+    addBubble("user", text);
+    if (text === "cancel") {
+      const pw = pendingWrite;
+      pendingWrite = null;
+      try {
+        const data = await (
+          await fetch(pw.endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ step: "cancel", token: pw.token }),
+          })
+        ).json();
+        addBubble("note", data.text || "Cancelled. Nothing was sent to MIVA.");
+      } catch {
+        pendingWrite = pw;
+        addBubble("note", "The bridge is not reachable — the pending write was kept. Type cancel to discard it.");
+      }
+      return;
+    }
+    if (text !== "yes") {
+      addBubble("note", `Waiting for your confirmation: type yes to send ${pendingWrite.hint}, or cancel.`);
+      return;
+    }
+    const pw = pendingWrite;
+    pendingWrite = null;
+    const wait = addBubble(
+      "note",
+      pw.kind === "quiz" ? "Submitting your answers to MIVA..." : "Posting your reply to MIVA...",
+    );
+    try {
+      const res = await fetch(pw.endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ step: "submit", token: pw.token, confirm: "yes" }),
+      });
+      const data = await res.json();
+      wait.remove();
+      addAssistant(data.text || (data.ok ? "Done." : "The submit did not complete."));
+      if (pw.kind === "quiz" && data.ok) {
+        markSubmitted();
+        finishAttempt("manual"); // shows the results box (already submitted note)
+      }
+    } catch {
+      wait.remove();
+      pendingWrite = pw;
+      addBubble("note", "The bridge is not reachable — nothing was confirmed. Type yes to retry.");
+    }
+    return;
+  }
 
   if (text === "/status") {
     addBubble("user", text);
@@ -809,6 +955,50 @@ form.addEventListener("submit", async (e) => {
     return;
   }
 
+  // Forum reply (/reply <cmid> [| subject |] message): the bridge prepares it
+  // read-only (thread + real reply form), shows the exact text, then waits
+  // for the literal yes handled at the top of this handler. With no message
+  // the student's own saved forum draft is used instead.
+  const replyCmd = text.match(/^\/reply\s+(\d+)(?:\s+([\s\S]+))?$/);
+  if (text === "/reply" || /^\/reply\b/.test(text)) {
+    addBubble("user", text);
+    if (!replyCmd) {
+      addBubble(
+        "note",
+        "Usage: /reply <cmid> [| subject |] message — or /reply <cmid> to post the saved forum draft",
+      );
+      return;
+    }
+    const replyCmid = Number(replyCmd[1]);
+    let subject = "";
+    let message = (replyCmd[2] || "").trim();
+    const pipes = message.match(/^\|([^|]*)\|\s*([\s\S]*)$/);
+    if (pipes) {
+      subject = pipes[1].trim();
+      message = pipes[2].trim();
+    }
+    const wait = addBubble("note", "Reading the thread and its reply form (nothing is posted yet)...");
+    try {
+      const res = await fetch("/forum-post", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ step: "prepare", cmid: replyCmid, message, subject }),
+      });
+      const data = await res.json();
+      wait.remove();
+      if (!data.ok) {
+        addBubble("note", data.text || data.error || "Could not prepare the reply.");
+        return;
+      }
+      pendingWrite = { kind: "forum", token: data.token, endpoint: "/forum-post", hint: "this forum reply" };
+      addAssistant(data.summary);
+    } catch {
+      wait.remove();
+      addBubble("note", "The bridge is not reachable — nothing was prepared.");
+    }
+    return;
+  }
+
   const school = text.match(/^\/(quiz|forum)(?:\s+(\S+))?(?:\s+(\S+))?$/);
   if (school) {
     addBubble("user", text);
@@ -848,7 +1038,16 @@ form.addEventListener("submit", async (e) => {
     });
     if (!res.ok) {
       setBusy(false);
-      addBubble("note", "The message could not be sent.");
+      if (res.status === 401) {
+        // Multi-user: messages require a signed-in account.
+        addBubble("note", "Please sign in first — use the person icon (top right) to sign in or create an account.");
+        accountPanel.hidden = false;
+        accountBtn.setAttribute("aria-expanded", "true");
+        void refreshMe();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        addBubble("note", data.error ? `The message could not be sent: ${data.error}` : "The message could not be sent.");
+      }
     }
   } catch {
     setBusy(false);
@@ -906,4 +1105,128 @@ document.getElementById("settingsClear").addEventListener("click", () => {
   localStorage.removeItem(MODEL_STORE);
   refreshSettings();
   settingsStatus.textContent = "cleared — using the app's default AI";
+});
+
+// ---- Account: ONE login — school email + password (multi-user) -------------
+const accountBtn = document.getElementById("accountBtn");
+const accountPanel = document.getElementById("accountPanel");
+const whoami = document.getElementById("whoami");
+const mivaStatus = document.getElementById("mivaStatus");
+const mivaCodeRow = document.getElementById("mivaCodeRow");
+
+async function refreshMe() {
+  try {
+    const me = await (await fetch("/me")).json();
+    if (me.ok) {
+      whoami.hidden = false;
+      whoami.textContent = me.username;
+    } else {
+      whoami.hidden = true;
+    }
+    return me.ok;
+  } catch {
+    return false;
+  }
+}
+
+accountBtn.addEventListener("click", () => {
+  const open = accountPanel.hidden;
+  accountPanel.hidden = !open;
+  accountBtn.setAttribute("aria-expanded", String(open));
+  if (open) void refreshMe();
+});
+
+// Enter submits (before these handlers, Enter did nothing).
+for (const id of ["mivaEmail", "mivaPass", "inviteCode"]) {
+  document.getElementById(id).addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      document.getElementById("mivaSubmit").click();
+    }
+  });
+}
+document.getElementById("mivaCode").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    document.getElementById("mivaCodeSubmit").click();
+  }
+});
+
+document.getElementById("mivaSubmit").addEventListener("click", async () => {
+  const email = document.getElementById("mivaEmail").value.trim();
+  const password = document.getElementById("mivaPass").value;
+  if (!email || !password) {
+    mivaStatus.textContent = "school email and password required";
+    return;
+  }
+  mivaStatus.textContent = "signing in...";
+  try {
+    const res = await fetch("/school-login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        password,
+        inviteCode: document.getElementById("inviteCode").value.trim(),
+      }),
+    });
+    const data = await res.json();
+    document.getElementById("mivaPass").value = ""; // drop the password from the page immediately
+    if (data.status === "ok") {
+      mivaStatus.textContent = "signed in";
+      mivaCodeRow.hidden = true;
+      await refreshMe();
+      addAssistant("You are signed in. Ask me anything about your courses, exams or progress.");
+    } else if (data.status === "need_code") {
+      mivaStatus.textContent = "code sent to your email";
+      mivaCodeRow.hidden = false;
+      await refreshMe();
+    } else {
+      mivaStatus.textContent = data.message || "sign-in failed";
+    }
+  } catch {
+    mivaStatus.textContent = "the server is not reachable";
+  }
+});
+
+document.getElementById("mivaCodeSubmit").addEventListener("click", async () => {
+  const code = document.getElementById("mivaCode").value.trim();
+  if (!code) {
+    document.getElementById("mivaCodeStatus").textContent = "enter the code";
+    return;
+  }
+  document.getElementById("mivaCodeStatus").textContent = "checking...";
+  try {
+    const res = await fetch("/miva-login-code", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    const data = await res.json();
+    if (data.status === "ok") {
+      document.getElementById("mivaCodeStatus").textContent = "signed in";
+      mivaCodeRow.hidden = true;
+      await refreshMe();
+      addAssistant("You are signed in. Ask me anything about your courses, exams or progress.");
+    } else {
+      document.getElementById("mivaCodeStatus").textContent = data.message || "that code did not work";
+    }
+  } catch {
+    document.getElementById("mivaCodeStatus").textContent = "the server is not reachable";
+  }
+});
+
+document.getElementById("logoutBtn").addEventListener("click", async () => {
+  await fetch("/logout", { method: "POST" }).catch(() => {});
+  mivaCodeRow.hidden = true;
+  await refreshMe();
+});
+
+// On load: know who we are. Signed out → open the sign-in panel right away so
+// the first message doesn't fail with "sign in first".
+void refreshMe().then((signedIn) => {
+  if (!signedIn) {
+    accountPanel.hidden = false;
+    accountBtn.setAttribute("aria-expanded", "true");
+  }
 });

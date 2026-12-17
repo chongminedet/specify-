@@ -31,6 +31,7 @@ import {
 import { requireAuthState } from "../lib/guard.js";
 import { openDataDb } from "../lib/data.js";
 import { enqueue } from "../lib/queue.js";
+import { currentUserId } from "../lib/user-context.js";
 import { requireSelector } from "../selectors.js";
 import {
   getLocalStorage,
@@ -617,14 +618,19 @@ export async function fetchBytesWithSession(
 
 const readCache = new Map<string, { at: number; page: SessionPage }>();
 
+/** Cache key is user-scoped: cached pages are session data (multi-user). */
+function cacheKey(url: string): string {
+  return `${currentUserId()}|${url}`;
+}
+
 /** Query-string keys whose values must never be persisted to http_cache. */
 const SECRET_QUERY_KEYS = /[?&](sesskey|token|ticket|password|secret|key)=/i;
 
 function httpCacheGet(url: string): { status: number; finalUrl: string; body: string; at: number } | undefined {
   try {
     const row = openDataDb()
-      .prepare("SELECT status, final_url, body, fetched_at FROM http_cache WHERE url = ?")
-      .get(url) as { status: number; final_url: string | null; body: string; fetched_at: number } | undefined;
+      .prepare("SELECT status, final_url, body, fetched_at FROM http_cache WHERE user_id = ? AND url = ?")
+      .get(currentUserId(), url) as { status: number; final_url: string | null; body: string; fetched_at: number } | undefined;
     if (!row) return undefined;
     return { status: row.status, finalUrl: row.final_url ?? originAndPath(url), body: row.body, at: row.fetched_at };
   } catch {
@@ -637,13 +643,13 @@ function httpCacheSet(url: string, page: SessionPage, at: number): void {
   try {
     openDataDb()
       .prepare(
-        `INSERT INTO http_cache (url, status, final_url, body, fetched_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(url) DO UPDATE SET
+        `INSERT INTO http_cache (user_id, url, status, final_url, body, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, url) DO UPDATE SET
            status = excluded.status, final_url = excluded.final_url,
            body = excluded.body, fetched_at = excluded.fetched_at`,
       )
-      .run(url, page.status, page.url, page.text, at);
+      .run(currentUserId(), url, page.status, page.url, page.text, at);
   } catch {
     // persistence is best-effort; the network read already succeeded
   }
@@ -657,7 +663,7 @@ function httpCacheSet(url: string, page: SessionPage, at: number): void {
 export function invalidateReadCache(): void {
   readCache.clear();
   try {
-    openDataDb().prepare("DELETE FROM http_cache").run();
+    openDataDb().prepare("DELETE FROM http_cache WHERE user_id = ?").run(currentUserId());
   } catch {
     // best-effort; the in-memory tier is already gone
   }
@@ -675,7 +681,8 @@ export async function readPage(
   // every other caller keeps the cache.
   const ttlMs = readCacheTtlSeconds() * 1000;
   if (!bypassCache) {
-    const hit = readCache.get(url);
+    const ck = cacheKey(url);
+    const hit = readCache.get(ck);
     if (hit && Date.now() - hit.at < ttlMs) {
       traceCache(`hit   ${originAndPath(url)}`);
       return hit.page;
@@ -683,14 +690,14 @@ export async function readPage(
     const row = httpCacheGet(url);
     if (row && Date.now() - row.at < ttlMs) {
       const page: SessionPage = { status: row.status, url: row.finalUrl, text: row.body };
-      readCache.set(url, { at: row.at, page }); // repopulate the memory tier
+      readCache.set(ck, { at: row.at, page }); // repopulate the memory tier
       traceCache(`hit-db ${originAndPath(url)}`);
       return page;
     }
   }
   traceCache(`${bypassCache ? "bypass" : "miss "} ${originAndPath(url)}`);
   const page = await fetchWithSession(url, extraHeaders, duringReservation);
-  readCache.set(url, { at: Date.now(), page });
+  readCache.set(cacheKey(url), { at: Date.now(), page });
   if (page.status === 200) httpCacheSet(url, page, Date.now()); // persist successes only
   return page;
 }

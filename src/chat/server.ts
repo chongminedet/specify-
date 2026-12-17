@@ -47,6 +47,9 @@ import { Service } from "@opencode/client/service";
 import { PROJECT_ROOT } from "../lib/config.js";
 import { acquireSchoolAccountLock } from "../lib/lock.js";
 import { BRAIN_DESCRIPTION, isBrainConfigured, runBrainTurn, type BrainMessage } from "../brain/agent.js";
+import { createSession as createAppSession, deleteSession, ensureUserForSchoolEmail, loginUser, registerUser, resolveSession, type AppUser } from "../lib/accounts.js";
+import { runAsUser, enterUser, currentUserId, DEFAULT_USER } from "../lib/user-context.js";
+import { startMivaLogin, submitLoginCode } from "../auth/login-web.js";
 import { listDrafts, saveDraft } from "../lib/drafts.js";
 import { DEFAULT_POST_LIMIT, formatForumThread, getForumThread } from "../tools/get-forum-thread.js";
 import { formatQuizStatus, getQuizStatus } from "../tools/get-quiz-status.js";
@@ -71,13 +74,57 @@ import {
   saveVideoLinks,
   type BulkPlan,
 } from "../tools/bulk-download.js";
+import { executeQuizSubmit, planQuizSubmit, type QuizSubmitPlan } from "../tools/submit-quiz-attempt.js";
+import { executeForumReply, prepareForumReply, type ForumReplyPlan } from "../tools/post-forum-reply.js";
 
-/** Attempt id per quiz cmid for the current bridge run (in memory only). */
-const openAttempts = new Map<number, string>();
+/** Attempt id per (user, quiz cmid) for the current bridge run (in memory only). */
+const openAttempts = new Map<string, string>();
+function attemptKey(cmid: number): string {
+  return `${currentUserId()}:${cmid}`;
+}
 
 /** Bulk download plans waiting for the user's Confirm (in memory, 10 min). */
 const PLAN_TTL_MS = 10 * 60 * 1000;
-const bulkPlans = new Map<string, { at: number; plan: BulkPlan }>();
+const bulkPlans = new Map<string, { at: number; user: string; plan: BulkPlan }>();
+
+// ---- M11 gated writes (quiz submit, forum reply) --------------------------
+// prepare (read-only) stores an exact-content plan under a one-time token;
+// submit runs ONLY on the server-side literal "yes" check below; cancel
+// discards. One pending write per user per kind, 10-minute TTL, keyed by a
+// random token so a token from another account can never be used.
+const WRITE_TTL_MS = 10 * 60 * 1000;
+type PendingWrite =
+  | { kind: "quiz"; user: string; at: number; plan: QuizSubmitPlan; summary: string }
+  | { kind: "forum"; user: string; at: number; plan: ForumReplyPlan; summary: string };
+const pendingWrites = new Map<string, PendingWrite>();
+
+function prunePendingWrites(): void {
+  const now = Date.now();
+  for (const [token, entry] of pendingWrites) {
+    if (now - entry.at > WRITE_TTL_MS) pendingWrites.delete(token);
+  }
+}
+
+/** Remember a prepared write; replaces any earlier pending write of this kind. */
+function rememberWrite(kind: PendingWrite["kind"], plan: PendingWrite["plan"], summary: string): string {
+  prunePendingWrites();
+  const user = currentUserId();
+  for (const [token, entry] of pendingWrites) {
+    if (entry.user === user && entry.kind === kind) pendingWrites.delete(token);
+  }
+  const token = randomUUID();
+  pendingWrites.set(token, { kind, user, at: Date.now(), plan, summary } as PendingWrite);
+  return token;
+}
+
+/** Look up a pending write for THIS user and kind; null when not usable. */
+function takePendingWrite(token: string, kind: PendingWrite["kind"]): PendingWrite | null {
+  prunePendingWrites();
+  const entry = token ? pendingWrites.get(token) : undefined;
+  if (!entry) return null;
+  if (entry.user !== currentUserId() || entry.kind !== kind) return null;
+  return entry;
+}
 
 // Video downloads (owner feature 2026-12-07): one job at a time, streamed to
 // the box as `download` SSE events. The job runs OUTSIDE any lock held by the
@@ -87,6 +134,7 @@ const bulkPlans = new Map<string, { at: number; plan: BulkPlan }>();
 type VideoJobStatus = "running" | "done" | "failed";
 interface VideoJob {
   jobId: string;
+  user: string;
   cmid: number;
   quality: number | null;
   status: VideoJobStatus;
@@ -108,7 +156,9 @@ interface VideoJob {
 const videoJobs = new Map<string, VideoJob>();
 let activeVideoJob: VideoJob | null = null;
 
-const PORT = Number.parseInt(process.env.CHAT_PORT ?? "4317", 10);
+// PORT is the hosting convention (Railway/Render set PORT); CHAT_PORT still
+// wins when set explicitly (local LAN runs).
+const PORT = Number.parseInt(process.env.CHAT_PORT ?? process.env.PORT ?? "4317", 10);
 // LAN exposure (owner decision 2026-12-01): bind to all interfaces so people on
 // the same network can open http://<LAN-IP>:<PORT>. There is NO authentication
 // on this server and it drives one shared school session — expose only on a
@@ -125,7 +175,16 @@ const AGENT = "school-help";
 // llm when a provider key is configured, otherwise the OpenCode fallback.
 const BRAIN_MODE: "llm" | "opencode" =
   (process.env.SCHOOL_BRAIN as "llm" | "opencode" | undefined) ?? (isBrainConfigured() ? "llm" : "opencode");
-const brainHistory: BrainMessage[] = [];
+/** Conversation per user (multi-user): never shared across accounts. */
+const brainHistories = new Map<string, BrainMessage[]>();
+function historyFor(userId: string): BrainMessage[] {
+  let h = brainHistories.get(userId);
+  if (!h) {
+    h = [];
+    brainHistories.set(userId, h);
+  }
+  return h;
+}
 
 type ServerEvent =
   | { type: "assistant-delta"; text: string }
@@ -137,7 +196,9 @@ type ServerEvent =
   | { type: "status"; text: string }
   | { type: "download"; job: VideoJob };
 
-const clients = new Set<ServerResponse>();
+// SSE clients are mapped to their owner: events must never cross accounts
+// (multi-user isolation) — emit() sends only to the current user's browsers.
+const clients = new Map<ServerResponse, string>();
 
 // M7 no-secrets constraint: every payload that leaves this bridge toward a
 // browser (or the test driver) is scrubbed of handle-like values first. Any
@@ -151,9 +212,45 @@ function scrubJson(value: unknown): string {
   return JSON.stringify(value).replace(HANDLE_LIKE, SCRUBBED);
 }
 
+// --------------------------------------------------------------------------
+// App sessions (multi-user): a signed-ish random token cookie maps to an
+// account. The token itself is never logged (hard constraint 5); only its
+// sha256 hash is stored (src/lib/accounts.ts).
+// --------------------------------------------------------------------------
+const SESSION_COOKIE = "sh_session";
+
+function cookiesOf(req: IncomingMessage): Record<string, string> {
+  const out: Record<string, string> = {};
+  const raw = req.headers.cookie ?? "";
+  for (const part of raw.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq > 0) out[part.slice(0, eq).trim()] = decodeURIComponent(part.slice(eq + 1).trim());
+  }
+  return out;
+}
+
+function userOf(req: IncomingMessage): AppUser | null {
+  const token = cookiesOf(req)[SESSION_COOKIE] ?? "";
+  return resolveSession(token);
+}
+
+function setSessionCookie(res: ServerResponse, token: string): void {
+  // HttpOnly + SameSite; Secure is left off because the LAN box runs plain
+  // HTTP (owner decision 2026-12-01) — HTTPS before public deployment.
+  res.setHeader(
+    "Set-Cookie",
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 24 * 60 * 60}`,
+  );
+}
+
+function clearSessionCookie(res: ServerResponse): void {
+  res.setHeader("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+
 function emit(event: ServerEvent): void {
   const payload = `data: ${scrubJson(event)}\n\n`;
-  for (const res of clients) res.write(payload);
+  const owner = currentUserId();
+  for (const [res, who] of clients) if (who === owner) res.write(payload);
 }
 
 // --------------------------------------------------------------------------
@@ -207,61 +304,17 @@ async function createSession(): Promise<{ client: ServerClient; sessionID: strin
   return { client: c, sessionID };
 }
 
-/** SessionStatus via the EXISTING MCP tool over stdio (the bridge never
- *  touches the school site itself). Canary line is read from the last report. */
+/** SessionStatus for the REQUESTING user. Was: spawned the MCP server (which
+ *  always runs as the default account — wrong in multi-user). Now: the same
+ *  sessionStatusText() the MCP tool exposes, called in-process inside the
+ *  request's user context. Canary line is read from the last report. */
 async function runStatusText(): Promise<string> {
-  return await new Promise<string>((resolve) => {
-    // Same spawn command as opencode.jsonc mcp.servers.school (dist entry).
-    const child = spawn("node", ["dist/mcp/server.js"], {
-      cwd: PROJECT_ROOT,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    let out = "";
-    let buf = "";
-    let sentInit = false;
-    const done = (text: string): void => {
-      try {
-        child.kill();
-      } catch {
-        // already gone
-      }
-      resolve(text);
-    };
-    const timer = setTimeout(() => done(out || "status unavailable (timed out)"), 60_000);
-    child.stdout.on("data", (chunk: Buffer) => {
-      buf += chunk.toString("utf8");
-      const lines = buf.split("\n");
-      buf = lines.pop() ?? "";
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        let msg: { result?: { content?: Array<{ text?: string }> }; id?: number };
-        try {
-          msg = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (msg.id === 1 && !sentInit) {
-          sentInit = true;
-          child.stdin.write(
-            `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "sessionStatus", arguments: {} } })}\n`,
-          );
-        }
-        if (msg.id === 2) {
-          out = (msg.result?.content ?? []).map((c) => c.text ?? "").join("\n");
-          clearTimeout(timer);
-          done(appendCanary(out));
-        }
-      }
-    });
-    child.on("error", () => {
-      clearTimeout(timer);
-      done("status unavailable (could not start the school MCP server)");
-    });
-    child.stdin.write(
-      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "chat-bridge", version: "0.1.0" } } })}\n`,
-    );
-    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
-  });
+  try {
+    const { sessionStatusText } = await import("../mcp/tools.js");
+    return appendCanary(await sessionStatusText());
+  } catch (err) {
+    return `status unavailable: ${err instanceof Error ? err.message : String(err)}`;
+  }
 }
 
 function appendCanary(statusText: string): string {
@@ -429,15 +482,30 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://${LOCAL_URL_HOST}:${PORT}`);
+  // Every request runs inside its user's context (session store, caches,
+  // pending tickets, downloads all key off currentUserId()).
+  const reqUser = userOf(req);
+  enterUser(reqUser?.id ?? DEFAULT_USER);
+  // School-data routes require sign-in: without this guard an anonymous
+  // request would fall into DEFAULT_USER's context and read that account.
+  const SCHOOL_ROUTES = [
+    "/message", "/permission", "/school", "/quiz-attempt", "/status",
+    "/download", "/download-plan", "/download-run", "/video", "/video-status",
+    "/drafts", "/draft", "/miva-login", "/miva-login-code",
+    "/quiz-submit", "/forum-post",
+  ];
+  if (!reqUser && SCHOOL_ROUTES.includes(url.pathname)) {
+    return json(res, 401, { ok: false, error: "not signed in" });
+  }
   try {
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
-      res.writeHead(200, { "Content-Type": MIME[".html"] });
+      res.writeHead(200, { "Content-Type": MIME[".html"], "Cache-Control": "no-cache" });
       res.end(readFileSync(join(CHAT_DIR, "index.html")));
       return;
     }
     if (req.method === "GET" && (url.pathname === "/style.css" || url.pathname === "/app.js")) {
       const file = url.pathname.slice(1);
-      res.writeHead(200, { "Content-Type": MIME[extname(file)] ?? "text/plain" });
+      res.writeHead(200, { "Content-Type": MIME[extname(file)] ?? "text/plain", "Cache-Control": "no-cache" });
       res.end(readFileSync(join(CHAT_DIR, file)));
       return;
     }
@@ -448,12 +516,81 @@ const server = createServer(async (req, res) => {
         Connection: "keep-alive",
       });
       res.write("data: {\"type\":\"status\",\"text\":\"connected\"}\n\n");
-      clients.add(res);
+      clients.set(res, userOf(req)?.id ?? DEFAULT_USER);
       req.on("close", () => clients.delete(res));
       if (BRAIN_MODE === "opencode") void pumpEvents();
       return;
     }
+    // ---- App accounts (multi-user) ------------------------------------
+    if (req.method === "POST" && url.pathname === "/register") {
+      const body = await readBody(req);
+      const r = registerUser(String(body.username ?? ""), String(body.password ?? ""));
+      if (!r.ok) return json(res, 400, { ok: false, error: r.error });
+      setSessionCookie(res, createAppSession(r.user.id));
+      return json(res, 200, { ok: true, username: r.user.username });
+    }
+    if (req.method === "POST" && url.pathname === "/login") {
+      const body = await readBody(req);
+      const r = loginUser(String(body.username ?? ""), String(body.password ?? ""));
+      if (!r.ok) return json(res, 401, { ok: false, error: r.error });
+      setSessionCookie(res, createAppSession(r.user.id));
+      return json(res, 200, { ok: true, username: r.user.username });
+    }
+    if (req.method === "POST" && url.pathname === "/logout") {
+      clearSessionCookie(res);
+      deleteSession(cookiesOf(req)[SESSION_COOKIE] ?? "");
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "GET" && url.pathname === "/me") {
+      const u = userOf(req);
+      return json(res, 200, { ok: !!u, username: u?.username ?? null });
+    }
+    // ---- School login (THE login): school email + password once ----------
+    // Creates/finds the account keyed by the school email, signs the app
+    // session in, and connects the MIVA session — one step. The school
+    // password is used once and never stored or logged (hard constraint 5).
+    if (req.method === "POST" && url.pathname === "/school-login") {
+      const body = await readBody(req);
+      const email = String(body.email ?? "").trim();
+      const password = String(body.password ?? "");
+      if (!email || !password) return json(res, 400, { ok: false, error: "school email and password required" });
+      // Invite-only gate (pilot): INVITE_CODES=a,b,c in the environment turns
+      // the gate on; unset/empty = open (local development).
+      const codes = (process.env.INVITE_CODES ?? "")
+        .split(",")
+        .map((c) => c.trim())
+        .filter(Boolean);
+      const provided = String(body.inviteCode ?? "").trim();
+      if (codes.length > 0 && !codes.includes(provided)) {
+        return json(res, 403, { ok: false, error: "This is a pilot — a valid invite code is required." });
+      }
+      const u = ensureUserForSchoolEmail(email);
+      setSessionCookie(res, createAppSession(u.id));
+      const out = await runAsUser(u.id, () => startMivaLogin(u.id, email, password));
+      return json(res, 200, out);
+    }
+    // ---- In-app MIVA connect (password used once, never stored) -------
+    if (req.method === "POST" && url.pathname === "/miva-login") {
+      const u = userOf(req);
+      if (!u) return json(res, 401, { ok: false, error: "not signed in" });
+      const body = await readBody(req);
+      const email = String(body.email ?? "").trim();
+      const password = String(body.password ?? "");
+      if (!email || !password) return json(res, 400, { ok: false, error: "email and password required" });
+      const out = await runAsUser(u.id, () => startMivaLogin(u.id, email, password));
+      return json(res, 200, out);
+    }
+    if (req.method === "POST" && url.pathname === "/miva-login-code") {
+      const u = userOf(req);
+      if (!u) return json(res, 401, { ok: false, error: "not signed in" });
+      const body = await readBody(req);
+      const out = await runAsUser(u.id, () => submitLoginCode(u.id, String(body.code ?? "")));
+      return json(res, 200, out);
+    }
+
     if (req.method === "POST" && url.pathname === "/message") {
+      const user = userOf(req);
+      if (!user) return json(res, 401, { ok: false, error: "not signed in" });
       const body = await readBody(req);
       const text = String(body.text ?? "").trim();
       if (!text) return json(res, 400, { ok: false, error: "empty message" });
@@ -464,10 +601,14 @@ const server = createServer(async (req, res) => {
       if (BRAIN_MODE === "llm") {
         // Hosted brain: server-side tool loop, same SSE event shapes the
         // browser already renders. Text unchanged (literal-yes protocol).
-        void runBrainTurn(brainHistory, text, {
-          onTool: (name) =>
-            emit({ type: "tool-status", text: `${name} is running; its result appears in the answer` }),
-        }, { apiKey: userKey, model: userModel })
+        // runAsUser scopes every school read + session-store call to this
+        // account; the conversation history is per-user too.
+        void runAsUser(user.id, () =>
+          runBrainTurn(historyFor(user.id), text, {
+            onTool: (name) =>
+              emit({ type: "tool-status", text: `${name} is running; its result appears in the answer` }),
+          }, { apiKey: userKey, model: userModel }),
+        )
           .then((answer) => {
             if (answer) emit({ type: "assistant-delta", text: answer });
             emit({ type: "assistant-done" });
@@ -533,12 +674,12 @@ const server = createServer(async (req, res) => {
       }
       const release = await acquireSchoolAccountLock("chat-quiz-attempt");
       try {
-        let attemptId = openAttempts.get(cmid);
+        let attemptId = openAttempts.get(attemptKey(cmid));
         let page: AttemptPage | undefined;
         if (pageParam === null || !attemptId) {
           page = start ? await openQuizAttempt(cmid, true) : await continueQuizAttempt(cmid);
           attemptId = page.attemptId;
-          openAttempts.set(cmid, attemptId);
+          openAttempts.set(attemptKey(cmid), attemptId);
         }
         if (pageParam !== null) {
           const wanted = Number(pageParam);
@@ -567,7 +708,7 @@ const server = createServer(async (req, res) => {
           },
         });
       } catch (err) {
-        openAttempts.delete(cmid);
+        openAttempts.delete(attemptKey(cmid));
         const message = err instanceof Error ? err.message : String(err);
         return json(res, 200, { ok: false, text: `Could not show the questions: ${message}` });
       } finally {
@@ -592,13 +733,17 @@ const server = createServer(async (req, res) => {
           if (kind !== "pdf" && kind !== "video") return json(res, 400, { ok: false, error: "kind must be pdf or video" });
           const plan = await planBulkDownload(String(body.course ?? ""), kind);
           const planId = randomUUID();
-          bulkPlans.set(planId, { at: Date.now(), plan });
+          bulkPlans.set(planId, { at: Date.now(), user: currentUserId(), plan });
           return json(res, 200, { ok: true, text: formatPlan(plan), planId, count: plan.items.length, kind });
         }
         if (url.pathname === "/download-run") {
           const planId = String(body.planId ?? "");
           const entry = bulkPlans.get(planId);
           bulkPlans.delete(planId); // a plan can be confirmed once
+          // Ownership check (multi-user): a plan is visible to its creator only.
+          if (entry && entry.user !== currentUserId()) {
+            return json(res, 200, { ok: false, text: "That download list was not created by this account." });
+          }
           if (!entry || Date.now() - entry.at > PLAN_TTL_MS) {
             return json(res, 200, { ok: false, text: "That download list expired. Ask again to get a fresh list." });
           }
@@ -646,6 +791,7 @@ const server = createServer(async (req, res) => {
       }
       const job: VideoJob = {
         jobId: randomUUID(),
+        user: currentUserId(),
         cmid,
         quality,
         status: "running",
@@ -697,7 +843,7 @@ const server = createServer(async (req, res) => {
       });
     }
     if (req.method === "GET" && url.pathname === "/video-status") {
-      const jobs = [...videoJobs.values()].slice(-5).reverse().map((j) => ({ ...j }));
+      const jobs = [...videoJobs.values()].filter((j) => j.user === currentUserId()).slice(-5).reverse().map((j) => ({ ...j }));
       return json(res, 200, { ok: true, jobs });
     }
     // Local drafts (M9): typed by the student, stored in .data/drafts.json,
@@ -752,6 +898,97 @@ const server = createServer(async (req, res) => {
       } finally {
         release();
       }
+    }
+    // ---- M11 gated writes: quiz submit and forum reply --------------------
+    // Two-step gate (docs/decisions.md): prepare is read-only and returns an
+    // exact-content summary plus a one-time token; submit runs ONLY after the
+    // SERVER sees the literal "yes" (never a client claim); cancel discards.
+    // Each token belongs to the account that prepared it, expires in 10 min,
+    // and is consumed before the POST so it can fire at most once.
+    if (req.method === "POST" && (url.pathname === "/quiz-submit" || url.pathname === "/forum-post")) {
+      const kind: PendingWrite["kind"] = url.pathname === "/quiz-submit" ? "quiz" : "forum";
+      const body = await readBody(req);
+      const step = String(body.step ?? "");
+      const lockName = kind === "quiz" ? "chat-quiz-submit" : "chat-forum-post";
+
+      if (step === "cancel") {
+        const token = String(body.token ?? "");
+        const entry = takePendingWrite(token, kind);
+        if (!entry) {
+          return json(res, 200, { ok: false, text: "Nothing to cancel (it expired or was already handled)." });
+        }
+        pendingWrites.delete(token);
+        return json(res, 200, { ok: true, text: "Cancelled. Nothing was sent to MIVA." });
+      }
+
+      if (step === "prepare") {
+        const release = await acquireSchoolAccountLock(lockName);
+        try {
+          const cmid = Number(body.cmid);
+          if (kind === "quiz") {
+            // The student's chat picks: question number -> letters, normalized
+            // to lowercase (the chat stores "a","b",... and never a full text).
+            const answers: Record<string, string[]> = {};
+            const raw = body.answers;
+            if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+              for (const [qno, v] of Object.entries(raw as Record<string, unknown>)) {
+                const letters = Array.isArray(v) ? v : [v];
+                const clean = letters.map((l) => String(l).trim().toLowerCase()).filter(Boolean);
+                if (clean.length > 0) answers[qno] = clean;
+              }
+            }
+            const { plan, summary } = await planQuizSubmit(cmid, String(body.attemptId ?? ""), answers);
+            return json(res, 200, { ok: true, token: rememberWrite("quiz", plan, summary), summary });
+          }
+          const { plan, summary } = await prepareForumReply(cmid, {
+            message: String(body.message ?? ""),
+            subject: String(body.subject ?? ""),
+          });
+          return json(res, 200, { ok: true, token: rememberWrite("forum", plan, summary), summary });
+        } catch (err) {
+          return json(res, 200, {
+            ok: false,
+            text: `Could not prepare: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        } finally {
+          release();
+        }
+      }
+
+      if (step === "submit") {
+        const token = String(body.token ?? "");
+        const entry = takePendingWrite(token, kind);
+        if (!entry) {
+          return json(res, 200, {
+            ok: false,
+            text: "That prepared write expired or belongs to another account. Nothing was sent — prepare again.",
+          });
+        }
+        // The gate: EXACT literal "yes" checked here, server-side. Anything
+        // else leaves the plan pending and sends nothing.
+        if (String(body.confirm ?? "") !== "yes") {
+          return json(res, 200, {
+            ok: false,
+            text: "Not confirmed: only the literal yes sends this. Nothing was sent. (Type yes to send it, or cancel.)",
+          });
+        }
+        pendingWrites.delete(token); // one-shot: consumed before the POST
+        const release = await acquireSchoolAccountLock(lockName);
+        try {
+          const result =
+            entry.kind === "quiz" ? await executeQuizSubmit(entry.plan) : await executeForumReply(entry.plan);
+          return json(res, 200, result);
+        } catch (err) {
+          return json(res, 200, {
+            ok: false,
+            text: `The submit failed: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        } finally {
+          release();
+        }
+      }
+
+      return json(res, 400, { ok: false, error: "step must be prepare, submit, or cancel" });
     }
     json(res, 404, { ok: false, error: "not found" });
   } catch (err) {

@@ -1,0 +1,20 @@
+# Never bake secrets or local state into the image.
+.env
+.data
+MIVA_Downloads
+node_modules
+dist
+cache
+logs
+snapshots
+fixtures/portal
+fixtures/sis/api-*
+pending-ticket*.json
+school-account.lock
+chat/.session-id*
+chat-box.log
+user-agent.txt
+dashboard-url.txt
+.git
+__test-*.mjs
+__recon-*.mjs

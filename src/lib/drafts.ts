@@ -8,6 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { PROJECT_ROOT } from "./config.js";
+import { currentUserId } from "./user-context.js";
 
 export type DraftKind = "quiz" | "forum";
 
@@ -20,13 +21,16 @@ export interface DraftEntry {
 
 export const MAX_DRAFT_CHARS = 20_000;
 
-const DRAFTS_FILE = join(PROJECT_ROOT, ".data", "drafts.json");
+/** Per-user drafts file (multi-user): each account keeps its own drafts. */
+function draftsFile(): string {
+  return join(PROJECT_ROOT, ".data", `drafts-${currentUserId()}.json`);
+}
 
 function keyOf(kind: DraftKind, cmid: number): string {
   return `${kind}:${cmid}`;
 }
 
-function readAll(file = DRAFTS_FILE): Record<string, DraftEntry> {
+function readAll(file = draftsFile()): Record<string, DraftEntry> {
   if (!existsSync(file)) return {};
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
@@ -37,7 +41,7 @@ function readAll(file = DRAFTS_FILE): Record<string, DraftEntry> {
   }
 }
 
-function writeAll(entries: Record<string, DraftEntry>, file = DRAFTS_FILE): void {
+function writeAll(entries: Record<string, DraftEntry>, file = draftsFile()): void {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   writeFileSync(tmp, JSON.stringify(entries, null, 2), "utf8");
