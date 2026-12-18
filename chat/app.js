@@ -1058,10 +1058,8 @@ form.addEventListener("submit", async (e) => {
       if (res.status === 401) {
         // Multi-user: messages require a signed-in account.
         addBubble("note", "Please sign in first — use the person icon (top right) to sign in or create an account.");
-        accountPanel.hidden = false;
-        accountBtn.setAttribute("aria-expanded", "true");
-        void refreshMe();
-      } else {
+        openAccountPanel();
+        void refreshMe();      } else {
         const data = await res.json().catch(() => ({}));
         addBubble("note", data.error ? `The message could not be sent: ${data.error}` : "The message could not be sent.");
       }
@@ -1135,6 +1133,18 @@ const whoami = document.getElementById("whoami");
 const mivaStatus = document.getElementById("mivaStatus");
 const mivaCodeRow = document.getElementById("mivaCodeRow");
 
+// The sign-in panel opens only when it is needed and closes itself the
+// moment it is not: on load when a session already exists, and right after
+// a successful sign-in — never left for the student to dismiss by hand.
+function openAccountPanel() {
+  accountPanel.hidden = false;
+  accountBtn.setAttribute("aria-expanded", "true");
+}
+function closeAccountPanel() {
+  accountPanel.hidden = true;
+  accountBtn.setAttribute("aria-expanded", "false");
+}
+
 async function refreshMe() {
   try {
     const me = await (await fetch("/me")).json();
@@ -1152,8 +1162,8 @@ async function refreshMe() {
 
 accountBtn.addEventListener("click", () => {
   const open = accountPanel.hidden;
-  accountPanel.hidden = !open;
-  accountBtn.setAttribute("aria-expanded", String(open));
+  if (open) openAccountPanel();
+  else closeAccountPanel();
   if (open) void refreshMe();
 });
 
@@ -1197,6 +1207,7 @@ document.getElementById("mivaSubmit").addEventListener("click", async () => {
       mivaStatus.textContent = "signed in";
       mivaCodeRow.hidden = true;
       await refreshMe();
+      closeAccountPanel(); // signed in → the panel dismisses itself
       addAssistant("You are signed in. Ask me anything about your courses, exams or progress.");
     } else if (data.status === "need_code") {
       mivaStatus.textContent = "code sent to your email";
@@ -1228,6 +1239,7 @@ document.getElementById("mivaCodeSubmit").addEventListener("click", async () => 
       document.getElementById("mivaCodeStatus").textContent = "signed in";
       mivaCodeRow.hidden = true;
       await refreshMe();
+      closeAccountPanel(); // signed in → the panel dismisses itself
       addAssistant("You are signed in. Ask me anything about your courses, exams or progress.");
     } else {
       document.getElementById("mivaCodeStatus").textContent = data.message || "that code did not work";
@@ -1243,11 +1255,14 @@ document.getElementById("logoutBtn").addEventListener("click", async () => {
   await refreshMe();
 });
 
-// On load: know who we are. Signed out → open the sign-in panel right away so
-// the first message doesn't fail with "sign in first".
+// On load: know who we are. Signed in → the panel stays/closes itself, so a
+// visit never shows a login the student does not need. Signed out → open the
+// sign-in panel right away so the first message doesn't fail with "sign in
+// first".
 void refreshMe().then((signedIn) => {
-  if (!signedIn) {
-    accountPanel.hidden = false;
-    accountBtn.setAttribute("aria-expanded", "true");
+  if (signedIn) {
+    closeAccountPanel();
+  } else {
+    openAccountPanel();
   }
 });

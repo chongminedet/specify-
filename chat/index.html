@@ -3,20 +3,39 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#241812">
+  <meta name="theme-color" content="#cbc2aa">
   <title>Specify.</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Special+Elite&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./style.css">
+  <!-- Applies the saved theme before first paint, so there is no flash. -->
+  <script src="./theme.js"></script>
 </head>
 <body>
   <div class="app">
+    <!-- Desk doodles beside the notebook (hidden on narrow screens) -->
+    <div class="desk-doodles" aria-hidden="true">
+      <svg class="doodle flower flower-a" viewBox="0 0 54 170"><use href="#flower"></use></svg>
+      <svg class="doodle flower flower-b" viewBox="0 0 54 170"><use href="#flower"></use></svg>
+      <svg class="doodle flower flower-c" viewBox="0 0 54 170"><use href="#flower"></use></svg>
+      <svg class="doodle sparkle" viewBox="0 0 34 34"><use href="#sparkle"></use></svg>
+    </div>
+
     <section class="chat-card" aria-label="School help chat">
       <!-- Washi tape pinning the paper corners (Field-Notes scrapbook style) -->
       <span class="tape tape-tl" aria-hidden="true"></span>
       <span class="tape tape-tr" aria-hidden="true"></span>
-      <span class="sticker-heart" aria-hidden="true">♥</span>
+      <span class="sticker-heart" aria-hidden="true">
+        <svg viewBox="0 0 7 6" shape-rendering="crispEdges"><path d="M1 0h2v1h1v-1h2v1h1v2h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-1h-1v-2h1z" fill="currentColor"></path></svg>
+      </span>
+      <svg class="doodle paperclip" aria-hidden="true" viewBox="0 0 30 86"><path d="M9 60 V16 a6 6 0 0 1 12 0 V68 a10 10 0 0 1 -20 0 V22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path></svg>
+      <div class="paper-stars" aria-hidden="true">
+        <svg class="doodle" viewBox="0 0 34 34"><use href="#sparkle"></use></svg>
+        <svg class="doodle" viewBox="0 0 34 34"><use href="#sparkle"></use></svg>
+        <svg class="doodle" viewBox="0 0 34 34"><use href="#sparkle"></use></svg>
+      </div>
+
       <header class="top">
         <a class="brand" href="/" aria-label="Help home">
           <span class="brand-mark">Specify.</span>
@@ -24,8 +43,12 @@
         </a>
         <div class="top-actions">
           <span id="whoami" class="whoami" hidden></span>
-          <button id="accountBtn" class="settings-btn" type="button" aria-expanded="false" aria-controls="accountPanel" title="Account">&#128100;</button>
-          <button id="settingsBtn" class="settings-btn" type="button" aria-expanded="false" aria-controls="settingsPanel" title="AI settings">&#9881;</button>
+          <button id="accountBtn" class="settings-btn" type="button" aria-expanded="false" aria-controls="accountPanel" title="Account" aria-label="Account">
+            <svg aria-hidden="true" viewBox="0 0 10 10" shape-rendering="crispEdges"><path d="M3 0h4v1h1v3h-1v1h-4v-1h-1v-3h1z M1 7h1v-1h6v1h1v3h-8z" fill="currentColor"></path></svg>
+          </button>
+          <button id="settingsBtn" class="settings-btn" type="button" aria-expanded="false" aria-controls="settingsPanel" title="AI settings" aria-label="AI settings">
+            <svg aria-hidden="true" viewBox="0 0 10 10" shape-rendering="crispEdges"><path d="M4 0h2v2h1v-1h2v2h-1v1h2v2h-2v1h1v2h-2v-1h-1v2h-2v-2h-1v1h-2v-2h1v-1h-2v-2h2v-1h-1v-2h2v1h1z M4 4v2h2v-2z" fill="currentColor" fill-rule="evenodd"></path></svg>
+          </button>
         </div>
       </header>
 
@@ -46,6 +69,7 @@
           <span id="mivaStatus" class="settings-status" role="status"></span>
         </div>
         <div id="mivaCodeRow" hidden>
+          <span class="stamp">Step 2</span>
           <p class="settings-hint">MIVA emailed you a verification code — enter it below.</p>
           <label class="settings-label" for="mivaCode">Verification code</label>
           <input id="mivaCode" class="settings-input" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="code from email">
@@ -54,7 +78,7 @@
             <span id="mivaCodeStatus" class="settings-status" role="status"></span>
           </div>
         </div>
-        <div class="settings-actions">
+        <div class="settings-actions settings-actions-end">
           <button id="logoutBtn" class="settings-clear" type="button">Sign out</button>
         </div>
       </section>
@@ -74,6 +98,21 @@
           <button id="settingsClear" class="settings-clear" type="button">Use default</button>
           <span id="settingsStatus" class="settings-status" role="status"></span>
         </div>
+        <!-- Theme picker, handled by theme.js (saved in this browser only). -->
+        <fieldset class="theme-pick">
+          <legend class="settings-label">Theme</legend>
+          <label class="theme-option">
+            <input type="radio" name="theme" value="retro" checked>
+            <span class="theme-swatch" aria-hidden="true"><span style="background:#cbc2aa"></span><span style="background:#4a4846"></span></span>
+            Retro pixel
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="theme" value="nord">
+            <span class="theme-swatch" aria-hidden="true"><span style="background:#2e3440"></span><span style="background:#88c0d0"></span></span>
+            Nord
+          </label>
+        </fieldset>
+        <p class="scribble">your API key stays in this browser only</p>
       </section>
 
       <main id="messages" class="messages" aria-live="polite" aria-relevant="additions text"></main>
@@ -110,19 +149,58 @@
           </p>
         </div>
         <div class="attempt-actions">
+          <svg class="pixel-hand" aria-hidden="true" viewBox="0 0 13 15" shape-rendering="crispEdges">
+            <path d="M5 0h2v5h2v1h2v6h-1v2h-7v-2h-1v-4h2v-1h1z" style="fill: var(--hand)" stroke="currentColor" stroke-width="1"></path>
+            <path d="M7 7v2 M9 7v2" stroke="currentColor" stroke-width="0.8"></path>
+          </svg>
           <button id="attemptPrimary" class="attempt-btn" type="button">Continue</button>
         </div>
       </div>
 
       <footer class="composer">
+        <!-- Pixel cats: one paces along the top edge, one plays with yarn. -->
+        <div class="cat cat-walker" aria-hidden="true">
+          <svg class="cat-frame cat-frame-a" viewBox="0 0 16 11" shape-rendering="crispEdges"><use href="#cat-walk-body"></use><path d="M3 9h1v2h-1z M10 9h1v2h-1z M5 9h1v1h-1z M8 9h1v1h-1z" fill="currentColor"></path><use href="#cat-walk-eye"></use></svg>
+          <svg class="cat-frame cat-frame-b" viewBox="0 0 16 11" shape-rendering="crispEdges"><use href="#cat-walk-body"></use><path d="M4 9h1v2h-1z M9 9h1v2h-1z M2 9h1v1h-1z M11 9h1v1h-1z" fill="currentColor"></path><use href="#cat-walk-eye"></use></svg>
+        </div>
+        <div class="cat cat-player" aria-hidden="true">
+          <svg class="cat-frame cat-frame-a" viewBox="0 0 14 11" shape-rendering="crispEdges"><use href="#cat-sit-body"></use><path d="M10 10h2v1h-2z" fill="currentColor"></path><use href="#cat-sit-eye"></use></svg>
+          <svg class="cat-frame cat-frame-b" viewBox="0 0 14 11" shape-rendering="crispEdges"><use href="#cat-sit-body"></use><path d="M10 6h1v1h-1z M11 5h2v1h-2z" fill="currentColor"></path><use href="#cat-sit-eye"></use></svg>
+          <svg class="yarn" viewBox="0 0 6 6" shape-rendering="crispEdges"><path d="M2 0h2v1h1v1h1v2h-1v1h-1v1h-2v-1h-1v-1h-1v-2h1v-1h1z" style="fill: var(--heart)"></path><path d="M2 2h1v1h-1z M3 3h1v1h-1z" style="fill: var(--cat-eye)"></path></svg>
+        </div>
+
         <form id="sendForm">
           <label class="sr-only" for="input">Your question</label>
           <input id="input" type="text" autocomplete="off"
                  placeholder="Input your question ....." aria-label="Your question">
         </form>
       </footer>
+
+      <!-- Old TV glass over the screen: scanlines, vignette, glare, rolling bar. -->
+      <div class="crt" aria-hidden="true">
+        <span class="crt-lines"></span>
+        <span class="crt-vignette"></span>
+        <span class="crt-glare"></span>
+        <span class="crt-roll"></span>
+      </div>
     </section>
   </div>
+
+  <!-- Shared pixel and doodle shapes, reused above with <use>. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <g id="flower" fill="none" stroke="currentColor" stroke-linecap="round">
+        <path d="M27 168 C25 130 30 100 27 58 M27 120 C16 112 10 100 12 90 C22 96 26 108 27 118 M28 96 C38 88 44 78 42 68 C34 74 29 84 28 94" stroke-width="2"></path>
+        <circle cx="27" cy="44" r="6" stroke-width="2"></circle>
+        <path d="M27 38 C22 26 32 26 27 38 M33 44 C45 39 45 49 33 44 M21 44 C9 39 9 49 21 44 M27 50 C22 62 32 62 27 50 M31 40 C40 31 44 37 31 40 M23 48 C14 57 10 51 23 48 M31 48 C40 57 44 51 31 48 M23 40 C14 31 10 37 23 40" stroke-width="1.8"></path>
+      </g>
+      <path id="sparkle" d="M17 2 V32 M2 17 H32 M7 7 L27 27 M27 7 L7 27" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
+      <path id="cat-walk-body" fill="currentColor" d="M10 0h1v1h-1z M14 0h1v1h-1z M10 1h5v2h-5z M10 3h6v1h-6z M2 4h13v1h-13z M2 5h12v1h-12z M2 6h11v2h-11z M3 8h9v1h-9z M1 4h1v1h-1z M0 2h1v2h-1z M1 1h1v1h-1z"></path>
+      <path id="cat-walk-eye" style="fill: var(--cat-eye)" d="M13 2h1v1h-1z"></path>
+      <path id="cat-sit-body" fill="currentColor" d="M8 0h1v1h-1z M12 0h1v1h-1z M8 1h5v2h-5z M8 3h6v1h-6z M5 4h8v1h-8z M4 5h6v1h-6z M3 6h7v2h-7z M2 8h8v1h-8z M2 9h9v2h-9z M0 8h1v2h-1z M1 10h1v1h-1z"></path>
+      <path id="cat-sit-eye" style="fill: var(--cat-eye)" d="M11 2h1v1h-1z"></path>
+    </defs>
+  </svg>
 
   <script src="./app.js"></script>
 </body>
