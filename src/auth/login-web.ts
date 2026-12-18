@@ -172,12 +172,18 @@ export async function startMivaLogin(userId: string, email: string, password: st
   try {
     context = await browser.newContext();
     const page = await context.newPage();
-    await page.goto(loginUrl(), { waitUntil: "domcontentloaded", timeout: STEP_TIMEOUT_MS });
+    // The CAS chain (LMS -> CAS gateway -> form) can bounce several times on
+    // slow networks. page.fill() waits for navigation to FINISH first and
+    // times out mid-chain ("3x waiting for navigation to finish" - the error
+    // of 2026-12-18). Fix: don't wait for the chain to settle; wait for the
+    // FORM ITSELF to appear (a polled DOM check), then fill it.
+    await page.goto(loginUrl(), { waitUntil: "commit", timeout: STEP_TIMEOUT_MS });
 
     const emailSel = requireSelector("login.usernameInput");
     const passSel = requireSelector("login.passwordInput");
     const submitSel = requireSelector("login.submit");
 
+    await page.waitForSelector(emailSel, { timeout: 60_000 });
     await page.fill(emailSel, email);
     await page.fill(passSel, password); // used once; never stored or logged
     await page.click(submitSel);
@@ -215,7 +221,14 @@ export async function startMivaLogin(userId: string, email: string, password: st
   } catch (err) {
     if (context) await context.close().catch(() => undefined);
     await browser.close().catch(() => undefined);
-    return { status: "failed", message: err instanceof Error ? err.message : String(err) };
+    const detail = err instanceof Error ? err.message : String(err);
+    return {
+      status: "failed",
+      message:
+        "Could not reach the school login page (it may be slow, busy, or blocking this server's network). " +
+        "Try again in a minute. Details: " +
+        detail.split("\n")[0],
+    };
   }
 }
 
