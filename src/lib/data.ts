@@ -121,6 +121,22 @@ export function openDataDb(): Database.Database {
       created_at TEXT NOT NULL,
       expires_at TEXT NOT NULL
     );
+    -- Pilot invite codes (single-use per student, src/lib/pilot.ts).
+    -- A code is BOUND to the school email on first successful sign-in, so it
+    -- cannot be shared: a second student with the same code is refused. The
+    -- raw code is never stored — only its sha256 hash.
+    CREATE TABLE IF NOT EXISTS invite_codes (
+      code_hash TEXT PRIMARY KEY,
+      email     TEXT NOT NULL,
+      used_at   TEXT NOT NULL
+    );
+    -- Traffic log (aggregate counters only, no page URLs, no personal data).
+    -- kind: visit | signin | message
+    CREATE TABLE IF NOT EXISTS traffic (
+      at     TEXT NOT NULL,
+      user_id TEXT NOT NULL DEFAULT '',
+      kind   TEXT NOT NULL
+    );
     -- Performance item 1: persistent HTTP read cache. Makes readPage results
     -- survive process restarts (keyed by the exact request URL, TTL enforced
     -- by the caller with readCacheTtlSeconds). Bodies live in .data/ next to

@@ -48,6 +48,7 @@ import { PROJECT_ROOT } from "../lib/config.js";
 import { acquireSchoolAccountLock } from "../lib/lock.js";
 import { BRAIN_DESCRIPTION, isBrainConfigured, runBrainTurn, type BrainMessage } from "../brain/agent.js";
 import { createSession as createAppSession, deleteSession, ensureUserForSchoolEmail, loginUser, registerUser, resolveSession, type AppUser } from "../lib/accounts.js";
+import { bindInvite, checkInvite, gateActive, track, trafficReport } from "../lib/pilot.js";
 import { runAsUser, enterUser, currentUserId, DEFAULT_USER } from "../lib/user-context.js";
 import { startMivaLogin, submitLoginCode } from "../auth/login-web.js";
 import { listDrafts, saveDraft } from "../lib/drafts.js";
@@ -522,19 +523,18 @@ const server = createServer(async (req, res) => {
       return;
     }
     // ---- App accounts (multi-user) ------------------------------------
-    if (req.method === "POST" && url.pathname === "/register") {
-      const body = await readBody(req);
-      const r = registerUser(String(body.username ?? ""), String(body.password ?? ""));
-      if (!r.ok) return json(res, 400, { ok: false, error: r.error });
-      setSessionCookie(res, createAppSession(r.user.id));
-      return json(res, 200, { ok: true, username: r.user.username });
+    // ---- Pilot traffic + stats (public; aggregate counts only) ----------
+    // NOTE: the legacy /register and /login routes were removed on purpose —
+    // they let anyone create a session WITHOUT an invite code, bypassing
+    // the pilot gate. The only way in is /school-login.
+    if (req.method === "POST" && url.pathname === "/ping") {
+      track("visit", userOf(req)?.id ?? "");
+      return json(res, 204, {});
     }
-    if (req.method === "POST" && url.pathname === "/login") {
-      const body = await readBody(req);
-      const r = loginUser(String(body.username ?? ""), String(body.password ?? ""));
-      if (!r.ok) return json(res, 401, { ok: false, error: r.error });
-      setSessionCookie(res, createAppSession(r.user.id));
-      return json(res, 200, { ok: true, username: r.user.username });
+    if (req.method === "GET" && url.pathname === "/stats") {
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache" });
+      res.end(trafficReport());
+      return;
     }
     if (req.method === "POST" && url.pathname === "/logout") {
       clearSessionCookie(res);
@@ -555,18 +555,26 @@ const server = createServer(async (req, res) => {
       const password = String(body.password ?? "");
       if (!email || !password) return json(res, 400, { ok: false, error: "school email and password required" });
       // Invite-only gate (pilot): INVITE_CODES=a,b,c in the environment turns
-      // the gate on; unset/empty = open (local development).
-      const codes = (process.env.INVITE_CODES ?? "")
-        .split(",")
-        .map((c) => c.trim())
-        .filter(Boolean);
+      // the gate on; unset/empty = open (local development). Codes are
+      // SINGLE-USE per student: the first successful sign-in binds the code
+      // to that school email, so sharing it does not work (see pilot.ts).
       const provided = String(body.inviteCode ?? "").trim();
-      if (codes.length > 0 && !codes.includes(provided)) {
-        return json(res, 403, { ok: false, error: "This is a pilot — a valid invite code is required." });
+      if (gateActive()) {
+        const verdict = checkInvite(provided, email);
+        if (verdict === "unknown") {
+          return json(res, 403, { ok: false, error: "That invite code is not valid. Check with your pilot organiser." });
+        }
+        if (verdict === "taken") {
+          return json(res, 403, { ok: false, error: "That invite code has already been used by another student. Ask your pilot organiser for a fresh code." });
+        }
       }
       const u = ensureUserForSchoolEmail(email);
       setSessionCookie(res, createAppSession(u.id));
       const out = await runAsUser(u.id, () => startMivaLogin(u.id, email, password));
+      if (out.status === "ok" || out.status === "need_code") {
+        if (gateActive()) bindInvite(provided, email);
+        track("signin", u.id);
+      }
       return json(res, 200, out);
     }
     // ---- In-app MIVA connect (password used once, never stored) -------
@@ -591,6 +599,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/message") {
       const user = userOf(req);
       if (!user) return json(res, 401, { ok: false, error: "not signed in" });
+      track("message", user.id);
       const body = await readBody(req);
       const text = String(body.text ?? "").trim();
       if (!text) return json(res, 400, { ok: false, error: "empty message" });

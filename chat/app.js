@@ -10,6 +10,9 @@ const input = document.getElementById("input");
 
 // Theme handling lives in theme.js (light/dark button in the header).
 
+// Pilot traffic counter: one ping per page load (no personal data sent).
+fetch("/ping", { method: "POST", keepalive: true }).catch(() => {});
+
 function addBubble(kind, text) {
   const div = document.createElement("div");
   div.className = `bubble ${kind}`;
