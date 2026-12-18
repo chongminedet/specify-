@@ -1,42 +1,55 @@
+/* Scrapbook / retro-TV theme ("Specify.") — warm paper + dark frame.
+   The message bubbles keep their original shapes/animations; only colors
+   ride on these variables. */
 :root {
   color-scheme: light;
-  --page: #fff;
-  --header: #f6f6f6;
-  --header-mark: #e1e1e1;
-  --chat: #d5d5d5;
-  --composer: #edeae6;
-  --surface: #fff;
-  --ink: #263638;
-  --muted: #727b7c;
-  --placeholder: #c8c8c8;
-  --brand: #516364;
-  --line: #c8cdcc;
-  --accent: #496d6e;
-  --accent-hover: #39595a;
-  --accent-ink: #fff;
-  --warn-bg: #fff7e6;
-  --warn-line: #d9ad4b;
-  --focus: 0 0 0 3px rgb(73 109 110 / 25%);
+  --page: #241812;          /* dark brown desk behind the scrapbook */
+  --frame: #6b4231;         /* brown card frame (mockup outer card) */
+  --paper: #ecdcbb;         /* speckled beige paper panel */
+  --paper-2: #f6ecd7;       /* lighter paper (pills, inputs) */
+  --header: transparent;    /* header sits on the brown frame */
+  --header-mark: transparent;
+  --chat: var(--paper);
+  --composer: var(--paper);
+  --surface: #fffdf6;
+  --ink: #2b1b11;
+  --muted: #7a6350;
+  --placeholder: #a68a6b;
+  --brand: #fff8ec;
+  --line: #1c1109;          /* chunky retro outlines */
+  --accent: #a4562e;        /* user bubble: terracotta brown */
+  --accent-hover: #8c4624;
+  --accent-ink: #fff6e9;
+  --warn-bg: #f4e3c0;
+  --warn-line: #a4562e;
+  --tape: #d8c49a;          /* washi tape strips */
+  --tape-2: #a06a4c;
+  --pixel-font: "Press Start 2P", "Courier New", monospace;
+  --retro-font: "VT323", "Courier New", monospace;
+  --focus: 0 0 0 3px rgb(164 86 46 / 35%);
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #15191a;
-  --header: #222929;
-  --header-mark: #303a39;
-  --chat: #343a39;
-  --composer: #252b2a;
-  --surface: #293130;
-  --ink: #eef3f1;
-  --muted: #a7b3b0;
-  --placeholder: #6d7876;
-  --brand: #8db4ae;
-  --line: #47504e;
-  --accent: #8db4ae;
-  --accent-hover: #a4c7c1;
-  --accent-ink: #17201f;
-  --warn-bg: #3a3427;
-  --warn-line: #9c7a37;
-  --focus: 0 0 0 3px rgb(141 180 174 / 28%);
+  --page: #120b07;
+  --frame: #2a1910;
+  --paper: #2e2114;
+  --paper-2: #3a2a1a;
+  --chat: var(--paper);
+  --composer: var(--paper);
+  --surface: #3d2c1c;
+  --ink: #f3e3c2;
+  --muted: #c2a882;
+  --placeholder: #8f7454;
+  --brand: #ffe9b8;
+  --line: #0b0603;
+  --accent: #c96f3c;
+  --accent-hover: #e08750;
+  --accent-ink: #1c1109;
+  --warn-bg: #4a3418;
+  --warn-line: #c96f3c;
+  --tape: #8f7248;
+  --tape-2: #7c4f36;
+  --focus: 0 0 0 3px rgb(201 111 60 / 35%);
 }
 * { box-sizing: border-box; }
 html, body { min-width: 320px; min-height: 100%; }
@@ -58,23 +71,43 @@ body {
   margin: 0 auto;
 }
 .chat-card {
+  position: relative;
   width: 100%;
   height: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--chat);
+  padding: 14px 14px 0;
+  border: 1px solid #120903;
+  border-radius: 18px;
+  background: var(--frame);
+  box-shadow: 0 18px 40px rgb(0 0 0 / 45%);
+}
+/* The framed speckled "paper" panel inside the brown card (the mockup). */
+.chat-card::before {
+  content: "";
+  position: absolute;
+  inset: 78px 14px 14px;
+  border: 3px solid var(--line);
+  border-radius: 6px;
+  background-color: var(--paper);
+  background-image:
+    radial-gradient(rgb(43 27 17 / 20%) 1px, transparent 1.3px),
+    radial-gradient(rgb(43 27 17 / 11%) 1px, transparent 1.3px);
+  background-size: 13px 13px, 21px 21px;
+  background-position: 0 0, 7px 9px;
+  z-index: 0;
 }
 .top {
+  position: relative;
+  z-index: 2;
   min-height: 52px;
   display: flex;
   align-items: stretch;
   justify-content: space-between;
   gap: 12px;
-  background: var(--header);
+  background: transparent;
 }
 .brand {
   min-width: 0;
@@ -84,27 +117,75 @@ body {
   text-decoration: none;
 }
 .brand-mark {
-  width: 60px;
-  flex: 0 0 60px;
+  width: auto;
+  flex: 0 0 auto;
   display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 2px;
-  background: var(--header-mark);
+  align-items: center;
+  padding: 0 6px;
+  background: transparent;
   color: var(--brand);
-  font-size: 22px;
+  font-family: var(--pixel-font);
+  font-size: 18px;
   font-weight: 750;
-  letter-spacing: -0.06em;
+  letter-spacing: 0;
+  text-shadow: 2px 2px 0 rgb(0 0 0 / 35%);
 }
+/* Taped sticky-note banner pinned at the top of the paper panel. */
 .brand-tagline {
-  align-self: flex-end;
-  margin: 0 0 4px 8px;
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 1.25;
+  position: absolute;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  max-width: min(78%, 560px);
+  padding: 7px 18px;
+  border: 2px solid var(--line);
+  border-radius: 22px;
+  background: var(--paper-2);
+  color: var(--ink);
+  font-family: var(--retro-font);
+  font-size: 17px;
+  line-height: 1.15;
+  text-align: center;
+  box-shadow: 3px 3px 0 rgb(0 0 0 / 30%);
+}
+/* The washi-tape piece holding the note, top-right corner. */
+.brand-tagline::after {
+  content: "";
+  position: absolute;
+  top: -11px;
+  right: -14px;
+  width: 52px;
+  height: 18px;
+  transform: rotate(22deg);
+  background: rgb(160 106 76 / 78%);
+  border: 1px solid rgb(28 17 9 / 25%);
+}
+/* Decorative tape strips on the paper edges (mockup accents). */
+.tape {
+  position: absolute;
+  z-index: 1;
+  background: rgb(160 106 76 / 62%);
+  border: 1px solid rgb(28 17 9 / 18%);
+  pointer-events: none;
+}
+.tape-r {
+  top: 46%;
+  right: 0;
+  width: 128px;
+  height: 17px;
+  background: rgb(164 86 46 / 72%);
+}
+.tape-bl {
+  bottom: 84px;
+  left: 0;
+  width: 152px;
+  height: 17px;
+  transform: rotate(-1.5deg);
 }
 .messages {
   position: relative;
+  z-index: 1;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -114,7 +195,7 @@ body {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 16px 14px;
-  background: var(--chat);
+  background: transparent; /* the speckled paper panel shows through */
   scroll-behavior: smooth;
 }
 /* Push the conversation to the bottom. A flex spacer collapses to zero once
@@ -192,26 +273,36 @@ body {
 .permission button.approve:hover { background: var(--accent-hover); }
 .permission button:disabled { opacity: 0.6; cursor: default; }
 .composer {
-  padding: 10px 6px;
-  background: var(--composer);
+  position: relative;
+  z-index: 1;
+  margin: 0 -14px -14px;
+  padding: 14px 6px 18px;
+  border: 3px solid var(--line);
+  border-top-width: 3px;
+  border-radius: 0 0 6px 6px;
+  background: var(--frame);
 }
 #sendForm {
   width: 100%;
   display: flex;
+  justify-content: center;
   gap: 8px;
 }
 #input {
   min-width: 0;
-  min-height: 34px;
-  flex: 1;
-  padding: 0 0;
-  border: 0;
-  border-radius: 4px;
+  width: min(46%, 380px);
+  min-height: 42px;
+  flex: 0 1 380px;
+  padding: 0 18px;
+  border: 2px solid var(--line);
+  border-radius: 24px;
   outline: none;
-  background: transparent;
+  background: var(--paper-2);
   color: var(--ink);
-  font: inherit;
-  font-size: 13px;
+  font-family: var(--retro-font);
+  font-size: 17px;
+  text-align: center;
+  box-shadow: 3px 3px 0 rgb(0 0 0 / 28%);
 }
 #input::placeholder { color: var(--placeholder); opacity: 1; }
 #input:focus-visible { box-shadow: var(--focus); }
@@ -435,13 +526,16 @@ button:focus-visible, a:focus-visible { outline: none; box-shadow: var(--focus);
     min-height: 340px;
   }
   .top { min-height: 56px; gap: 4px; }
-  .brand-mark { width: 52px; flex-basis: 52px; font-size: 20px; }
-  .brand-tagline { max-width: 230px; margin-left: 7px; font-size: 10px; }
+  .brand-mark { font-size: 15px; padding: 0 2px; }
+  .brand-tagline { top: 76px; max-width: 88%; font-size: 15px; }
+  .chat-card::before { inset: 70px 14px 14px; }
   .messages { padding: 14px 10px; }
-  .composer { padding: 8px 10px; }
+  .composer { padding: 12px 10px 16px; }
+  #input { width: 100%; flex: 1 1 auto; }
 }
 @media (max-width: 380px) {
-  .brand-tagline { max-width: 160px; }
+  .brand-tagline { display: none; }
+  .chat-card::before { inset: 56px 14px 14px; }
 }
 
 /* AI settings panel (optional per-user model key) */
@@ -460,21 +554,27 @@ button:focus-visible, a:focus-visible { outline: none; box-shadow: var(--focus);
 }
 .settings-btn:hover { background: rgba(127, 127, 127, 0.12); }
 .settings-panel {
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--chat);
+  position: relative;
+  z-index: 4;
+  margin: 10px;
+  padding: 14px 16px;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper-2);
+  box-shadow: 3px 3px 0 rgb(0 0 0 / 30%);
 }
-.settings-title { margin: 0 0 4px; font-size: 14px; }
+.settings-title { margin: 0 0 4px; font-family: var(--pixel-font); font-size: 13px; }
 .settings-hint { margin: 0 0 10px; font-size: 12px; opacity: 0.75; }
-.settings-label { display: block; margin: 8px 0 4px; font-size: 12px; opacity: 0.85; }
+.settings-label { display: block; margin: 8px 0 4px; font-family: var(--retro-font); font-size: 15px; opacity: 0.95; }
 .settings-input {
   width: 100%;
-  padding: 7px 9px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: transparent;
+  padding: 9px 11px;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
   color: inherit;
-  font-size: 13px;
+  font-family: var(--retro-font);
+  font-size: 16px;
 }
 .settings-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .settings-save, .settings-clear {
@@ -486,12 +586,23 @@ button:focus-visible, a:focus-visible { outline: none; box-shadow: var(--focus);
   font-size: 12px;
   cursor: pointer;
 }
-.settings-save { background: var(--brand); border-color: var(--brand); color: #fff; }
+.settings-save { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .settings-status { font-size: 11px; opacity: 0.7; }
 
 /* Account panel (multi-user: sign in / register / connect MIVA) */
-.top-actions { display: flex; align-items: center; gap: 6px; margin-right: 10px; }
-.settings-btn { margin-right: 0; }
+.top-actions { display: flex; align-items: center; gap: 8px; margin-right: 6px; }
+.settings-btn {
+  margin-right: 0;
+  width: 36px;
+  height: 36px;
+  border: 2px solid rgb(255 248 236 / 65%);
+  border-radius: 10px;
+  background: rgb(255 248 236 / 12%);
+  color: var(--brand);
+  font-size: 16px;
+  cursor: pointer;
+}
+.settings-btn:hover { background: rgb(255 248 236 / 24%); }
 .whoami { font-size: 12px; opacity: 0.8; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .auth-tabs { display: flex; gap: 8px; margin-bottom: 10px; }
 .auth-tab {
