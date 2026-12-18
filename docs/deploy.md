@@ -88,7 +88,8 @@ spend, compare Railway Hobby at $5/mo (below), which includes the disk.
    | Variable | Value | Notes |
    |---|---|---|
    | `BRAIN_API_KEY` | `nvapi-...` | your NVIDIA key (the default brain for all users) |
-   | `BRAIN_MODEL` | `z-ai/glm-5.3-flash` | or any NVIDIA model |
+   | `BRAIN_MODEL` | `nvidia/nemotron-3.5-lightning-30b-a3b` | or any NVIDIA model |
+   | `BRAIN_FALLBACK_MODEL` | `thinkingmachines/inkling-2-small` | auto-failover when the primary hangs (empty = off) |
    | `BRAIN_BASE_URL` | `https://integrate.api.nvidia.com/v1` | |
    | `SCHOOL_BRAIN` | `llm` | |
    | `INVITE_CODES` | `pilot-1,pilot-2,...` | **required for the pilot** — anyone without a code cannot sign in |

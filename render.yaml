@@ -19,11 +19,16 @@ services:
         sync: false
       - key: INVITE_CODES
         sync: false
-      # Model defaults (hosted NVIDIA brain):
+      # Model defaults (hosted NVIDIA brain): primary is fast on both the
+      # plain and tool-call paths; the backup takes over automatically when
+      # the primary hangs or errors (hosted models die without notice —
+      # glm on 2026-12-17, qwen's tool path on 2026-12-18).
       - key: BRAIN_BASE_URL
         value: https://integrate.api.nvidia.com/v1
       - key: BRAIN_MODEL
-        value: z-ai/glm-5.3-flash
+        value: nvidia/nemotron-3.5-lightning-30b-a3b
+      - key: BRAIN_FALLBACK_MODEL
+        value: thinkingmachines/inkling-2-small
       - key: SCHOOL_BRAIN
         value: llm
       # State root (ephemeral on the free plan - students re-login on restart):

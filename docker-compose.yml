@@ -15,7 +15,8 @@ services:
       INVITE_CODES: ${INVITE_CODES:-}
       # Model defaults (NVIDIA hosted brain):
       BRAIN_BASE_URL: ${BRAIN_BASE_URL:-https://integrate.api.nvidia.com/v1}
-      BRAIN_MODEL: ${BRAIN_MODEL:-z-ai/glm-5.3-flash}
+      BRAIN_MODEL: ${BRAIN_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
+      BRAIN_FALLBACK_MODEL: ${BRAIN_FALLBACK_MODEL:-thinkingmachines/inkling-2-small}
       SCHOOL_BRAIN: ${SCHOOL_BRAIN:-llm}
       # Persistent state root (the volume below):
       DATA_DIR: /data/.data

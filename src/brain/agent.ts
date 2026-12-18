@@ -46,12 +46,19 @@ export interface BrainEvents {
   onTool?: (name: string) => void;
   /** Fired for each streamed text chunk of the model's reply (live typing). */
   onDelta?: (text: string) => void;
+  /** Fired when the primary model failed and the turn continues on the fallback. */
+  onFallback?: (model: string) => void;
 }
 
 const BASE_URL = (process.env.BRAIN_BASE_URL ?? "https://integrate.api.nvidia.com/v1").replace(/\/$/, "");
-// Default model is NVIDIA-hosted GLM 5.3 Flash: verified working through the
-// live API (2026-12-14) — fast, light reasoning, smart enough for this app.
-const MODEL = process.env.BRAIN_MODEL ?? "z-ai/glm-5.3-flash";
+// Primary model: NVIDIA-hosted Nemotron 3.5 Lightning — verified fast on
+// BOTH paths (1.7 s content / 1.1 s tool call, 2026-12-18). The hosted
+// catalog degrades without notice (glm died 2026-12-17, qwen's tool path
+// died 2026-12-18), so a fallback model below takes over automatically
+// when the primary hangs or errors mid-turn.
+const MODEL = process.env.BRAIN_MODEL ?? "nvidia/nemotron-3.5-lightning-30b-a3b";
+// Backup model for automatic failover (BRAIN_FALLBACK_MODEL="" disables it).
+const FALLBACK_MODEL = (process.env.BRAIN_FALLBACK_MODEL ?? "thinkingmachines/inkling-2-small").trim();
 const API_KEY = process.env.BRAIN_API_KEY ?? "";
 const MAX_STEPS = 8;
 
@@ -67,7 +74,7 @@ export interface BrainOptions {
   model?: string;
 }
 
-export const BRAIN_DESCRIPTION = `provider ${BASE_URL} model ${MODEL} ${isBrainConfigured() ? "key set" : "NO KEY SET (users must supply their own key)"}`;
+export const BRAIN_DESCRIPTION = `provider ${BASE_URL} model ${MODEL}${FALLBACK_MODEL && FALLBACK_MODEL !== MODEL ? ` (failover → ${FALLBACK_MODEL})` : ""} ${isBrainConfigured() ? "key set" : "NO KEY SET (users must supply their own key)"}`;
 
 /**
  * System prompt: the school-help rules that also live in
@@ -137,21 +144,22 @@ interface ChatCompletionChunk {
  * they land, so the chat types the answer out live instead of receiving one
  * block at the end (the browser already renders assistant-delta
  * incrementally). Tool-call deltas are reassembled across chunks (ids and
- * arguments arrive fragmented). The 60 s cap covers the whole stream — same
- * hard bound as the old non-streaming call, so a hung provider still cannot
- * freeze the chat.
+ * arguments arrive fragmented). `timeoutMs` caps the whole stream — the
+ * caller passes a tight bound for the primary model (a dead model must fail
+ * over fast) and the full 60 s for the fallback.
  */
 async function chatCompletion(
   messages: BrainMessage[],
   apiKey: string,
   model: string,
   onDelta?: (text: string) => void,
+  timeoutMs = 60_000,
 ): Promise<BrainToolCall[] | { content: string }> {
   const res = await fetch(`${BASE_URL}/chat/completions`, {
     method: "POST",
     // Hard per-request cap: a hung provider call must never freeze the chat
     // forever (network flake showed this live, 2026-12-14).
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(timeoutMs),
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
@@ -238,6 +246,12 @@ async function chatCompletion(
  * Run one user turn through the tool-calling loop.
  * `history` is this conversation's prior messages (user/assistant/tool
  * rows are appended by the caller); returns the final assistant text.
+ * If the PRIMARY model fails before producing anything (hang, HTTP error),
+ * the turn retries once on the FALLBACK model and stays there for the rest
+ * of the turn — the hosted catalog loses models without notice (glm died
+ * 2026-12-17, qwen's tool path died 2026-12-18), so the chat must not. The
+ * fallback only applies to the server's own key/model: a user-supplied key
+ * or model is their explicit choice and is never silently swapped.
  * Throws on provider/network failure — the caller renders a plain notice.
  */
 export async function runBrainTurn(
@@ -247,7 +261,10 @@ export async function runBrainTurn(
   options: BrainOptions = {},
 ): Promise<string> {
   const apiKey = (options.apiKey ?? "").trim() || API_KEY;
-  const model = (options.model ?? "").trim() || MODEL;
+  const primaryModel = (options.model ?? "").trim() || MODEL;
+  const userSupplied = Boolean((options.model ?? "").trim() || (options.apiKey ?? "").trim());
+  const canFailover = !userSupplied && FALLBACK_MODEL.length > 0 && FALLBACK_MODEL !== primaryModel;
+  let activeModel = primaryModel;
   if (!apiKey) {
     throw new Error(
       "no model key available: the server has no BRAIN_API_KEY and no user key was supplied. Add your own API key in the chat settings.",
@@ -257,15 +274,40 @@ export async function runBrainTurn(
   const messages: BrainMessage[] = [{ role: "system", content: SYSTEM_PROMPT }, ...history];
 
   for (let step = 0; step < MAX_STEPS; step++) {
-    let result: BrainToolCall[] | { content: string };
-    try {
-      result = await chatCompletion(messages, apiKey, model, events.onDelta);
-    } catch (err) {
-      const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+    let result: BrainToolCall[] | { content: string } | null = null;
+    let failErr: unknown = null;
+    while (result === null) {
+      const isFallback = activeModel !== primaryModel;
+      // Primary gets a tight 30 s cap so a dead model fails over fast; the
+      // fallback keeps the full 60 s (it is the last line of defence).
+      const timeoutMs = isFallback ? 60_000 : 30_000;
+      // Per-attempt delta counter: retrying AFTER text reached the browser
+      // would duplicate what the student is already reading, so failover is
+      // only allowed while this call has emitted nothing yet.
+      let deltasThisCall = 0;
+      try {
+        result = await chatCompletion(messages, apiKey, activeModel, (text) => {
+          deltasThisCall += 1;
+          events.onDelta?.(text);
+        }, timeoutMs);
+      } catch (err) {
+        failErr = err;
+        if (canFailover && !isFallback && deltasThisCall === 0) {
+          // Primary hung or errored with nothing streamed: switch to the
+          // backup for the rest of this turn and retry this same call.
+          activeModel = FALLBACK_MODEL;
+          events.onFallback?.(activeModel);
+          continue;
+        }
+        break; // no failover path left — surface the error below
+      }
+    }
+    if (result === null) {
+      const timedOut = failErr instanceof Error && (failErr.name === "TimeoutError" || failErr.name === "AbortError");
       throw new Error(
         timedOut
           ? "the model provider timed out (network problem) — please ask again"
-          : `the model provider could not be reached: ${err instanceof Error ? err.message : String(err)}`,
+          : `the model provider could not be reached: ${failErr instanceof Error ? failErr.message : String(failErr)}`,
       );
     }
     if (!Array.isArray(result)) {

@@ -623,6 +623,11 @@ const server = createServer(async (req, res) => {
               streamed = true;
               emit({ type: "assistant-delta", text: chunk });
             },
+            // Primary model died mid-turn (hang or provider error) with
+            // nothing streamed yet — the brain already switched to the
+            // backup model; tell the student instead of leaving silence.
+            onFallback: (model) =>
+              emit({ type: "tool-status", text: `Primary model is slow — continuing on the backup model (${model})` }),
           }, { apiKey: userKey, model: userModel }),
         )
           .then((answer) => {
