@@ -1,41 +1,50 @@
-/* Specify. theme switcher: Retro pixel (default) or Nord.
-   Saves the choice in this browser only and applies it before first paint. */
+/* Specify. theme: light (default) or dark — one button, saved in this
+   browser only and applied before first paint so there is no flash.
+   dark = data-theme="dark" (the Nord palette in style.css). */
 (function () {
   var KEY = 'specify-theme';
   var root = document.documentElement;
 
-  function current() {
-    var t = root.getAttribute('data-theme');
-    return (t === 'nord' || t === 'dark') ? 'nord' : 'retro';
+  function isDark() {
+    return root.getAttribute('data-theme') === 'dark';
   }
 
-  function syncControls() {
-    var theme = current();
+  function sync() {
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'nord' ? '#242933' : '#cbc2aa');
-    var radio = document.querySelector('input[name="theme"][value="' + theme + '"]');
-    if (radio) radio.checked = true;
+    if (meta) meta.setAttribute('content', isDark() ? '#242933' : '#cbc2aa');
+    var btn = document.getElementById('themeBtn');
+    var sun = document.getElementById('themeIconLight');
+    var moon = document.getElementById('themeIconDark');
+    if (btn) {
+      btn.title = isDark() ? 'Switch to light mode' : 'Switch to dark mode';
+      btn.setAttribute('aria-label', btn.title);
+      btn.setAttribute('aria-pressed', String(isDark()));
+    }
+    // Sun icon when it is light (click -> dark), moon icon when it is dark.
+    if (sun) sun.hidden = isDark();
+    if (moon) moon.hidden = !isDark();
   }
 
   function apply(theme) {
-    if (theme === 'nord') root.setAttribute('data-theme', 'nord');
-    else if (theme === 'retro') root.removeAttribute('data-theme');
-    syncControls();
+    if (theme === 'dark') root.setAttribute('data-theme', 'dark');
+    else root.removeAttribute('data-theme');
+    sync();
   }
 
+  // Restore the saved choice before first paint (no flash of wrong theme).
   var saved = null;
   try { saved = localStorage.getItem(KEY); } catch (e) { /* storage blocked */ }
-  if (saved) apply(saved);
+  if (saved === 'dark' || saved === 'light') apply(saved);
 
-  // Once the page exists, only update the radios. Never override a theme
-  // that app.js may have set in the meantime.
-  document.addEventListener('DOMContentLoaded', syncControls);
-
-  document.addEventListener('change', function (e) {
-    var t = e.target;
-    if (!t || t.name !== 'theme') return;
-    saved = t.value;
-    try { localStorage.setItem(KEY, saved); } catch (err) { /* storage blocked */ }
-    apply(saved);
+  document.addEventListener('DOMContentLoaded', function () {
+    sync();
+    var btn = document.getElementById('themeBtn');
+    if (btn) {
+      btn.addEventListener('click', function () {
+        var next = isDark() ? 'light' : 'dark';
+        try { localStorage.setItem(KEY, next); } catch (e) { /* storage blocked */ }
+        apply(next);
+      });
+    }
   });
 })();

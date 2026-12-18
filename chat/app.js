@@ -8,19 +8,7 @@ const messages = document.getElementById("messages");
 const form = document.getElementById("sendForm");
 const input = document.getElementById("input");
 
-// The wireframe has no theme control, so dark mode follows the saved choice,
-// then the operating-system preference.
-function applyTheme(theme) {
-  const dark = theme === "dark";
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
-  document.querySelector('meta[name="theme-color"]').content = dark ? "#111521" : "#f4f6fa";
-}
-
-const savedTheme = localStorage.getItem("school-help-theme");
-const initialTheme = savedTheme === "light" || savedTheme === "dark"
-  ? savedTheme
-  : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-applyTheme(initialTheme);
+// Theme handling lives in theme.js (light/dark button in the header).
 
 function addBubble(kind, text) {
   const div = document.createElement("div");

@@ -503,7 +503,7 @@ const server = createServer(async (req, res) => {
       res.end(readFileSync(join(CHAT_DIR, "index.html")));
       return;
     }
-    if (req.method === "GET" && (url.pathname === "/style.css" || url.pathname === "/app.js")) {
+    if (req.method === "GET" && (url.pathname === "/style.css" || url.pathname === "/app.js" || url.pathname === "/theme.js")) {
       const file = url.pathname.slice(1);
       res.writeHead(200, { "Content-Type": MIME[extname(file)] ?? "text/plain", "Cache-Control": "no-cache" });
       res.end(readFileSync(join(CHAT_DIR, file)));

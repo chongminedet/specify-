@@ -43,6 +43,10 @@
         </a>
         <div class="top-actions">
           <span id="whoami" class="whoami" hidden></span>
+          <button id="themeBtn" class="settings-btn" type="button" title="Switch to dark mode" aria-label="Switch to dark mode">
+            <svg id="themeIconLight" aria-hidden="true" viewBox="0 0 10 10" shape-rendering="crispEdges"><path d="M4 0h2v2H4z M4 8h2v2H4z M0 4h2v2H0z M8 4h2v2H8z M2 1h1v1H2z M7 1h1v1H7z M2 8h1v1H2z M7 8h1v1H7z M1 2h1v1H1z M8 2h1v1H8z M1 7h1v1H1z M8 7h1v1H8z M3 3h4v4H3z" fill="currentColor"></path></svg>
+            <svg id="themeIconDark" aria-hidden="true" viewBox="0 0 10 10" shape-rendering="crispEdges" hidden><path d="M6 0h3v1h1v3h-1v2h-2v2H5v1H2v-1h1v-1h1V6h1V3H4V2h2z" fill="currentColor"></path></svg>
+          </button>
           <button id="accountBtn" class="settings-btn" type="button" aria-expanded="false" aria-controls="accountPanel" title="Account" aria-label="Account">
             <svg aria-hidden="true" viewBox="0 0 10 10" shape-rendering="crispEdges"><path d="M3 0h4v1h1v3h-1v1h-4v-1h-1v-3h1z M1 7h1v-1h6v1h1v3h-8z" fill="currentColor"></path></svg>
           </button>
@@ -99,19 +103,6 @@
           <span id="settingsStatus" class="settings-status" role="status"></span>
         </div>
         <!-- Theme picker, handled by theme.js (saved in this browser only). -->
-        <fieldset class="theme-pick">
-          <legend class="settings-label">Theme</legend>
-          <label class="theme-option">
-            <input type="radio" name="theme" value="retro" checked>
-            <span class="theme-swatch" aria-hidden="true"><span style="background:#cbc2aa"></span><span style="background:#4a4846"></span></span>
-            Retro pixel
-          </label>
-          <label class="theme-option">
-            <input type="radio" name="theme" value="nord">
-            <span class="theme-swatch" aria-hidden="true"><span style="background:#2e3440"></span><span style="background:#88c0d0"></span></span>
-            Nord
-          </label>
-        </fieldset>
         <p class="scribble">your API key stays in this browser only</p>
       </section>
 
