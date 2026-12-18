@@ -1181,7 +1181,10 @@ document.getElementById("mivaSubmit").addEventListener("click", async () => {
     mivaStatus.textContent = "school email and password required";
     return;
   }
-  mivaStatus.textContent = "signing in...";
+  const btn = document.getElementById("mivaSubmit");
+  btn.disabled = true;
+  btn.textContent = "Signing in…";
+  mivaStatus.textContent = "signing in to MIVA… this takes 30–60 seconds, please wait";
   try {
     const res = await fetch("/school-login", {
       method: "POST",
@@ -1209,6 +1212,9 @@ document.getElementById("mivaSubmit").addEventListener("click", async () => {
     }
   } catch {
     mivaStatus.textContent = "the server is not reachable";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Sign in";
   }
 });
 
