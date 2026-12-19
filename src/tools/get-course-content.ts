@@ -77,7 +77,7 @@ function dashboardUrl(): string {
   } catch {
     // Report the missing login state with the same actionable hint as other tools.
   }
-  throw new Error("No dashboard URL recorded. Run npm run login first.");
+  throw new Error("No dashboard URL recorded. Sign in again in the app (account panel, person icon) — or run npm run login in a terminal — to record it.");
 }
 
 function requirePageSuccess(page: Awaited<ReturnType<typeof readPage>>, label: string): void {

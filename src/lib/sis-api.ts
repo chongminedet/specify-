@@ -138,7 +138,7 @@ export async function sisGetJson(url: string, duringReservation = false, bypassC
   } catch {
     throw new Error(
       `Response from ${page.url} was not JSON (status ${page.status}). ` +
-        `If the session expired, run: npm run login`,
+        `If the session expired, sign in again in the app (person icon), or run: npm run login`,
     );
   }
 }

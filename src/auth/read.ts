@@ -53,7 +53,7 @@ export { loadCookies };
 /** Typed session-expiry error (docs/test-plan.md T-M1-03). */
 export class SessionExpiredError extends Error {
   constructor(detail: string) {
-    super(`SESSION_EXPIRED: ${detail}. Run "npm run login" once to refresh the session.`);
+    super(`SESSION_EXPIRED: ${detail}. Sign in again in the app (account panel, person icon), or run "npm run login" in a terminal, to refresh the session.`);
     this.name = "SESSION_EXPIRED";
   }
 }
@@ -185,7 +185,7 @@ function loadUserAgent(): string {
   }
   throw new Error(
     `No captured User-Agent found at ${userAgentFile}.\n` +
-      `Run: npm run login (it captures the exact desktop UA from the login browser — never hardcoded).`,
+      `Sign in again in the app (account panel, person icon) or run npm run login in a terminal (it captures the exact desktop UA from the login browser).`,
   );
 }
 
@@ -198,7 +198,7 @@ function loadDashboardUrl(): string {
   }
   throw new Error(
     `No dashboard URL recorded at ${dashboardUrlFile}.\n` +
-      `Run: npm run login first (it records the dashboard URL reached after login).`,
+      `Sign in again in the app (account panel, person icon) or run npm run login in a terminal (it records the dashboard URL reached after login).`,
   );
 }
 
@@ -262,7 +262,7 @@ export function sisAuthHeaders(): Record<string, string> {
   }
   throw new Error(
     "No SIS access token found in the saved session (localStorage auth-storage).\n" +
-      "Run: npm run login (the token is saved by the browser at login and is never logged).",
+      "Sign in again in the app (account panel, person icon) or run npm run login in a terminal (the token is saved by the browser at login and is never logged).",
   );
 }
 
@@ -276,7 +276,7 @@ export function moodleSesskey(): string {
   if (!sesskey) {
     throw new Error(
       "No Moodle sesskey in the session store.\n" +
-        "Run: npm run login (it captures the sesskey from the post-login page).",
+        "Sign in again in the app (account panel, person icon) or run npm run login in a terminal (it captures the sesskey from the post-login page).",
     );
   }
   return sesskey;

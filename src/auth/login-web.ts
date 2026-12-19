@@ -310,6 +310,16 @@ async function finishLogin(browser: Browser, context: BrowserContext, page: Page
   } catch {
     // best-effort; reads will fail with a clear "no captured User-Agent" error
   }
+  // The dashboard URL reached after login — every school tool reads this
+  // (dashboard-url.txt). The web login must write it exactly like
+  // login-once.ts does; without it tools say "no dashboard URL recorded"
+  // and the AI told web students to run `npm run login` (bug of 2026-12-19).
+  // originAndPath strips query strings (secrets rule).
+  try {
+    writeFileSync(stateFile("dashboard-url.txt"), `${originAndPath(page.url())}\n`, "utf8");
+  } catch {
+    // best-effort; reads will fail with a clear "no dashboard URL" error
+  }
   await context.close();
   await browser.close();
   return { status: "ok", cookies: imported.cookies, localStorage: imported.localStorage };

@@ -15,7 +15,7 @@ export function requireAuthState(): string {
     throw new Error(
       `M1 guard: no login session found in ${sessionDbPath()}\n` +
         `Nothing can be read from the school site before you log in once.\n` +
-        `Run: npm run login\n` +
+        `Sign in again in the app (account panel, person icon), or run: npm run login\n` +
         `(then run: npm run m1:prove to verify the dashboard read)`,
     );
   }

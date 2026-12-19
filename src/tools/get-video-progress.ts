@@ -123,7 +123,7 @@ function dashboardUrl(): string {
     // fall through to the error below
   }
   throw new Error(
-    "No dashboard URL recorded at dashboard-url.txt.\nRun: npm run login first (it records the dashboard URL reached after login).",
+    "No dashboard URL recorded at dashboard-url.txt. Sign in again in the app (account panel, person icon), or run npm run login in a terminal (it records the dashboard URL reached after login).",
   );
 }
 
