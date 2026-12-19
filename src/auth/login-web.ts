@@ -142,14 +142,19 @@ interface PendingLogin {
 const pendingLogins = new Map<string, PendingLogin>();
 
 async function launch(): Promise<Browser> {
+  // Container-safe flags (Render/Docker): /dev/shm is tiny inside containers,
+  // which makes Chromium render BLANK pages so the login form never appears
+  // (the waitForSelector timeout of 2026-12-19). --no-sandbox because the
+  // container runs as root. Harmless on Windows/local.
+  const args = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"];
   try {
-    return await chromium.launch({ headless: true });
+    return await chromium.launch({ headless: true, args });
   } catch {
     // fall through to system channels (same order as login-once.ts)
   }
   for (const channel of ["msedge", "chrome"] as const) {
     try {
-      return await chromium.launch({ headless: true, channel });
+      return await chromium.launch({ headless: true, channel, args });
     } catch {
       // try the next channel
     }
@@ -183,7 +188,19 @@ export async function startMivaLogin(userId: string, email: string, password: st
     const passSel = requireSelector("login.passwordInput");
     const submitSel = requireSelector("login.submit");
 
-    await page.waitForSelector(emailSel, { timeout: 60_000 });
+    try {
+      await page.waitForSelector(emailSel, { timeout: 60_000 });
+    } catch {
+      // Say exactly what the browser SAW, so the next failure is diagnosed
+      // instead of guessed at: a bot-check / "access denied" title means the
+      // school site is rejecting this server's network; a near-blank page
+      // means the browser is starving (small container).
+      const title = await page.title().catch(() => "unknown");
+      throw new Error(
+        `the login form never appeared (page: ${originAndPath(page.url())}, title: "${title}"). ` +
+          "If the title is a bot-check or 'access denied', the school site is blocking this server's network.",
+      );
+    }
     await page.fill(emailSel, email);
     await page.fill(passSel, password); // used once; never stored or logged
     await page.click(submitSel);
